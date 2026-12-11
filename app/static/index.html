@@ -1,0 +1,254 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Chấm bài tiếng Anh</title>
+<style>
+  :root { --red:#d71920; --bg:#f6f7f9; --card:#fff; --muted:#667085; --line:#e4e7ec; --ok:#12805c; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:15px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; background:var(--bg); color:#1d2939; }
+  header { background:#fff; border-bottom:1px solid var(--line); padding:14px 20px; display:flex; align-items:center; gap:12px; }
+  header h1 { font-size:18px; margin:0; }
+  header .status { margin-left:auto; font-size:13px; color:var(--muted); }
+  main { max-width:1100px; margin:0 auto; padding:20px; }
+  .drop { display:block; border:2px dashed #b9c0cc; border-radius:12px; background:#fff; padding:28px; text-align:center; cursor:pointer; transition:.15s; }
+  .drop.over { border-color:#2e6bd6; background:#eef4ff; }
+  .drop strong { display:block; font-size:16px; margin-bottom:4px; }
+  .drop small { color:var(--muted); }
+  details.lesson { margin:12px 0 0; }
+  details.lesson textarea { width:100%; min-height:70px; margin-top:6px; }
+  textarea, input[type=text] { font:inherit; border:1px solid var(--line); border-radius:8px; padding:8px 10px; }
+  .toolbar { display:flex; gap:8px; align-items:center; margin:16px 0 8px; color:var(--muted); font-size:13px; }
+  .toolbar button { margin-left:auto; }
+  button { font:inherit; font-size:14px; border:1px solid var(--line); background:#fff; border-radius:8px; padding:6px 12px; cursor:pointer; }
+  button.primary { background:#2e6bd6; border-color:#2e6bd6; color:#fff; }
+  button:disabled { opacity:.5; cursor:default; }
+  .cards { display:grid; gap:16px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:16px; }
+  .card-head { display:flex; align-items:center; gap:10px; margin-bottom:10px; }
+  .card-head .name { font-weight:600; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .tag { font-size:12px; padding:2px 8px; border-radius:99px; background:#eef2f6; color:#475467; }
+  .card-head .actions { margin-left:auto; display:flex; gap:6px; }
+  .spinner { color:var(--muted); }
+  .error { color:var(--red); }
+  .msg { width:100%; min-height:120px; resize:vertical; }
+  .row { display:flex; gap:8px; align-items:center; margin-top:8px; flex-wrap:wrap; }
+  .muted { color:var(--muted); font-size:13px; }
+  .issues { margin:8px 0; padding-left:18px; font-size:14px; }
+  .grid2 { display:grid; grid-template-columns: minmax(0,1.4fr) minmax(0,1fr); gap:16px; }
+  @media (max-width:800px){ .grid2 { grid-template-columns:1fr; } }
+  canvas { width:100%; height:auto; border:1px solid var(--line); border-radius:8px; background:#fafafa; }
+  .corr { display:grid; grid-template-columns: auto 1fr; gap:4px 8px; align-items:center; padding:8px 0; border-bottom:1px solid var(--line); font-size:14px; }
+  .corr input[type=text] { width:100%; padding:4px 8px; color:var(--red); font-weight:600; }
+  .corr .wrong { text-decoration:line-through; color:var(--muted); }
+  .corr .reason { grid-column:2; color:var(--muted); font-size:13px; }
+  .toast { position:fixed; bottom:20px; left:50%; transform:translateX(-50%); background:#1d2939; color:#fff; padding:8px 16px; border-radius:8px; opacity:0; transition:.2s; pointer-events:none; }
+  .toast.show { opacity:1; }
+  audio { height:32px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Chấm bài tiếng Anh</h1>
+  <span class="status" id="status"></span>
+</header>
+<main>
+  <label class="drop" id="drop">
+    <strong>Kéo thả video / ảnh bài làm vào đây</strong>
+    <small>Video, audio → chấm phát âm · Ảnh → chấm ngữ pháp · Mỗi file là một bài, có thể chọn nhiều file cùng lúc</small>
+    <input type="file" id="picker" multiple accept="video/*,audio/*,image/*" hidden>
+  </label>
+  <details class="lesson">
+    <summary class="muted">Nội dung bài nói (không bắt buộc, giúp chấm phát âm chính xác hơn)</summary>
+    <textarea id="lesson" placeholder="Dán đoạn hội thoại / câu mẫu của bài hôm nay..."></textarea>
+  </details>
+
+  <div class="toolbar">
+    <span id="counter"></span>
+    <button id="clear">Xoá tất cả</button>
+  </div>
+  <div class="cards" id="cards"></div>
+</main>
+<div class="toast" id="toast"></div>
+
+<script>
+const $ = (s, el=document) => el.querySelector(s);
+const CONCURRENCY = 2;
+const queue = [];
+let running = 0, total = 0, done = 0;
+
+// ---------- khởi tạo ----------
+fetch('/api/health').then(r => r.json()).then(h => {
+  $('#status').textContent = `Model: ${h.model}${h.mock ? ' · CHẾ ĐỘ GIẢ LẬP' : ''}`;
+}).catch(() => $('#status').textContent = 'Không kết nối được server');
+
+const lessonEl = $('#lesson');
+try { lessonEl.value = localStorage.getItem('lesson') || ''; } catch {}
+lessonEl.addEventListener('input', () => { try { localStorage.setItem('lesson', lessonEl.value); } catch {} });
+
+const drop = $('#drop');
+$('#picker').addEventListener('change', e => { addFiles(e.target.files); e.target.value = ''; });
+['dragenter','dragover'].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.add('over'); }));
+['dragleave','drop'].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.remove('over'); }));
+drop.addEventListener('drop', e => addFiles(e.dataTransfer.files));
+$('#clear').addEventListener('click', () => { $('#cards').innerHTML = ''; total = done = 0; updateCounter(); });
+
+function toast(t) { const el = $('#toast'); el.textContent = t; el.classList.add('show'); setTimeout(() => el.classList.remove('show'), 1600); }
+function updateCounter() { $('#counter').textContent = total ? `Đã chấm ${done}/${total}` : ''; }
+function esc(s) { return String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
+
+// ---------- hàng đợi ----------
+function addFiles(list) {
+  for (const file of list) {
+    const kind = file.type.startsWith('image/') || /\.(heic|heif)$/i.test(file.name) ? 'grammar'
+               : (file.type.startsWith('video/') || file.type.startsWith('audio/')) ? 'speaking' : null;
+    if (!kind) { toast(`Bỏ qua ${file.name}: không phải video/ảnh`); continue; }
+    const card = createCard(file, kind);
+    $('#cards').prepend(card);
+    total++; queue.push({ file, kind, card });
+  }
+  updateCounter(); pump();
+}
+
+function pump() {
+  while (running < CONCURRENCY && queue.length) {
+    const job = queue.shift(); running++;
+    grade(job).finally(() => { running--; done++; updateCounter(); pump(); });
+  }
+}
+
+async function grade({ file, kind, card }) {
+  const body = $('.body', card);
+  body.innerHTML = '<div class="spinner">Đang chấm…</div>';
+  $('.retry', card).disabled = true;
+  const fd = new FormData();
+  fd.append('file', file);
+  if (kind === 'speaking') fd.append('lesson', lessonEl.value);
+  try {
+    const res = await fetch(`/api/${kind}`, { method: 'POST', body: fd });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.detail || `Lỗi ${res.status}`);
+    kind === 'speaking' ? renderSpeaking(card, file, data) : renderGrammar(card, file, data);
+  } catch (e) {
+    body.innerHTML = `<div class="error">${esc(e.message)}</div>`;
+  } finally {
+    $('.retry', card).disabled = false;
+  }
+}
+
+function createCard(file, kind) {
+  const card = document.createElement('div');
+  card.className = 'card';
+  card.innerHTML = `
+    <div class="card-head">
+      <span class="tag">${kind === 'speaking' ? 'Phát âm' : 'Ngữ pháp'}</span>
+      <span class="name" title="${esc(file.name)}">${esc(file.name)}</span>
+      <div class="actions"><button class="retry">Chấm lại</button><button class="remove">✕</button></div>
+    </div>
+    <div class="body"><div class="spinner">Đang chờ…</div></div>`;
+  $('.retry', card).onclick = () => { total++; updateCounter(); queue.push({ file, kind, card }); pump(); };
+  $('.remove', card).onclick = () => card.remove();
+  return card;
+}
+
+function messageBlock(text) {
+  const wrap = document.createElement('div');
+  wrap.innerHTML = `<textarea class="msg">${esc(text)}</textarea>
+    <div class="row"><button class="primary copy-msg">Copy nhận xét</button></div>`;
+  $('.copy-msg', wrap).onclick = async () => {
+    await navigator.clipboard.writeText($('.msg', wrap).value).then(() => toast('Đã copy nhận xét'), () => { $('.msg', wrap).select(); toast('Nhấn Ctrl+C để copy'); });
+  };
+  return wrap;
+}
+
+// ---------- phát âm ----------
+function renderSpeaking(card, file, d) {
+  const body = $('.body', card);
+  const endings = d.ending_sounds.map(e => `<li><b>${esc(e.word)}</b> thiếu âm cuối ${esc(e.missing_sound)}</li>`).join('');
+  const prons = d.pronunciation.map(p => `<li><b>${esc(p.word)}</b> → nghe như “${esc(p.heard_as)}”. ${esc(p.tip)}</li>`).join('');
+  body.innerHTML = `
+    <div class="row" style="margin-top:0"><audio controls src="${URL.createObjectURL(file)}"></audio></div>
+    <p class="muted" style="margin:8px 0 4px">Gemini nghe được: “${esc(d.transcript)}”</p>
+    ${(endings || prons) ? `<ul class="issues">${endings}${prons}</ul>` : '<p class="muted">Không phát hiện lỗi đáng kể.</p>'}`;
+  body.append(messageBlock(d.message));
+}
+
+// ---------- ngữ pháp ----------
+function renderGrammar(card, file, d) {
+  const body = $('.body', card);
+  body.innerHTML = `
+    <div class="grid2">
+      <div>
+        <canvas></canvas>
+        <div class="row"><button class="primary copy-img">Copy ảnh đã sửa</button><button class="dl-img">Tải ảnh</button></div>
+      </div>
+      <div>
+        <p class="muted" style="margin-top:0">${esc(d.task_summary)} · ${d.corrections.length} lỗi</p>
+        <div class="corr-list"></div>
+        <p class="muted">Bỏ chọn lỗi Gemini đánh dấu nhầm, sửa đáp án trong ô đỏ, ảnh sẽ vẽ lại ngay.</p>
+      </div>
+    </div>`;
+  body.append(messageBlock(d.message));
+
+  const canvas = $('canvas', body);
+  const list = $('.corr-list', body);
+  const state = d.corrections.map(c => ({ ...c, on: true }));
+  state.forEach((c, i) => {
+    const row = document.createElement('div');
+    row.className = 'corr';
+    row.innerHTML = `<input type="checkbox" checked>
+      <div><span class="wrong">${esc(c.wrong)}</span> → <input type="text" value="${esc(c.correct)}"></div>
+      <div class="reason">${esc(c.reason)}</div>`;
+    $('input[type=checkbox]', row).onchange = e => { state[i].on = e.target.checked; draw(); };
+    $('input[type=text]', row).oninput = e => { state[i].correct = e.target.value; draw(); };
+    list.append(row);
+  });
+
+  const img = new Image();
+  img.onload = draw;
+  img.src = d.image;
+
+  function draw() {
+    if (!img.complete || !img.naturalWidth) return;
+    const W = canvas.width = img.naturalWidth, H = canvas.height = img.naturalHeight;
+    const ctx = canvas.getContext('2d');
+    ctx.drawImage(img, 0, 0);
+    const lw = Math.max(2, Math.round(W / 350));
+    for (const c of state.filter(c => c.on)) {
+      const [y0, x0, y1, x1] = c.box_2d;
+      const x = x0 / 1000 * W, y = y0 / 1000 * H, w = (x1 - x0) / 1000 * W, h = (y1 - y0) / 1000 * H;
+      const pad = lw * 2;
+      ctx.strokeStyle = '#e11d27'; ctx.lineWidth = lw;
+      ctx.strokeRect(x - pad, y - pad, w + pad * 2, h + pad * 2);
+
+      const text = (c.correct || '').trim();
+      if (!text) continue;
+      const fs = Math.round(Math.min(Math.max(h * 0.95, W / 45), W / 18));
+      ctx.font = `bold ${fs}px "Segoe Print","Comic Sans MS",system-ui,sans-serif`;
+      ctx.textBaseline = 'middle';
+      const tw = ctx.measureText(text).width, gap = pad * 2;
+      let tx, ty = y + h / 2;
+      if (x + w + pad + gap + tw <= W) tx = x + w + pad + gap;          // bên phải
+      else if (x - pad - gap - tw >= 0) tx = x - pad - gap - tw;        // bên trái
+      else { tx = Math.min(Math.max(0, x), W - tw); ty = Math.max(fs / 2, y - pad - fs * 0.7); } // phía trên
+      ctx.lineJoin = 'round'; ctx.lineWidth = Math.max(3, fs / 5); ctx.strokeStyle = 'rgba(255,255,255,.9)';
+      ctx.strokeText(text, tx, ty);
+      ctx.fillStyle = '#e11d27';
+      ctx.fillText(text, tx, ty);
+    }
+  }
+
+  $('.copy-img', body).onclick = () => canvas.toBlob(async blob => {
+    try { await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]); toast('Đã copy ảnh, dán vào Zalo bằng Ctrl+V'); }
+    catch { toast('Trình duyệt không cho copy ảnh, hãy dùng "Tải ảnh"'); }
+  }, 'image/png');
+  $('.dl-img', body).onclick = () => {
+    const a = document.createElement('a');
+    a.download = file.name.replace(/\.[^.]+$/, '') + '_da_sua.jpg';
+    a.href = canvas.toDataURL('image/jpeg', 0.92); a.click();
+  };
+}
+</script>
+</body>
+</html>

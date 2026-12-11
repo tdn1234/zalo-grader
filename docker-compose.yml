@@ -1,0 +1,8 @@
+services:
+  grader:
+    build: .
+    env_file: .env
+    ports:
+      # Chỉ mở trên máy này. Muốn dùng từ điện thoại cùng wifi: đổi thành "8000:8000"
+      - "127.0.0.1:8000:8000"
+    restart: unless-stopped
