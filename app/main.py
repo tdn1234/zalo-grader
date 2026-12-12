@@ -12,7 +12,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import db, gemini, grammar, service, watcher
+from . import db, gemini, grammar, qwen, service, stats, watcher
 
 logging.basicConfig(level=logging.INFO)
 log = logging.getLogger("app")
@@ -76,6 +76,7 @@ def _response(row: dict, cached: bool) -> dict:
         "answer": row["answer"],
         "edits": json.loads(row["edits"]) if row["edits"] else None,
         "usage": json.loads(row["usage"]) if row["usage"] else {},
+        "provider": row.get("provider") or "gemini",
     }
     if row["image"]:
         out["image"] = grammar.to_data_url(row["image"])
@@ -85,7 +86,22 @@ def _response(row: dict, cached: bool) -> dict:
 @app.get("/api/health")
 def health():
     return {"ok": True, "model": gemini.MODEL, "models": gemini.MODELS, "mock": gemini.MOCK,
-            "retention_days": db.RETENTION_DAYS}
+            "retention_days": db.RETENTION_DAYS, "provider": service.get_provider()}
+
+
+# ---------- chọn AI ----------
+class ProviderIn(BaseModel):
+    provider: str
+
+
+@app.get("/api/providers")
+def providers():
+    return {"current": service.get_provider(), "providers": service.providers()}
+
+
+@app.put("/api/settings/provider")
+def set_provider(body: ProviderIn):
+    return {"current": _bad_request(service.set_provider, body.provider), "providers": service.providers()}
 
 
 def _iso(epoch: float | None) -> str | None:
@@ -93,13 +109,47 @@ def _iso(epoch: float | None) -> str | None:
 
 
 @app.get("/api/models")
-def models():
-    """Trạng thái xoay vòng model: sẵn sàng / hết lượt đến mấy giờ / không dùng được, số lần gọi hôm nay."""
-    s = gemini.models_status()
+def models(provider: str = ""):
+    """Trạng thái model của AI đang chọn: sẵn sàng / hết lượt đến mấy giờ / không dùng được, số lần gọi hôm nay."""
+    provider = provider or service.get_provider()
+    s = qwen.models_status() if provider == qwen.PROVIDER else gemini.models_status()
     for m in s["models"]:
         m["until"] = _iso(m["until"])
-    s["reset_at"] = _iso(s["reset_at"])
+    s["reset_at"] = _iso(s.get("reset_at"))
+    s["provider"] = provider
     return s
+
+
+# ---------- thống kê + bảng giá ----------
+class PriceIn(BaseModel):
+    provider: str | None = None
+    input_per_m: float
+    output_per_m: float
+    audio_per_m: float | None = None
+    note: str = ""
+
+
+@app.get("/api/stats")
+def get_stats(days: int = 30, kind: str = ""):
+    return stats.compute(min(max(days, 1), db.STATS_DAYS), kind if kind in ("speaking", "grammar") else "")
+
+
+@app.get("/api/prices")
+def get_prices():
+    configured = {m: "gemini" for m in gemini.MODELS}
+    configured.update({m: qwen.PROVIDER for ms in qwen.MODELS.values() for m in ms})
+    rows = db.list_prices()
+    known = {p["model"] for p in rows}
+    missing = [{"model": m, "provider": p} for m, p in configured.items() if m not in known]
+    return {"prices": rows, "missing": missing, "configured": list(configured)}
+
+
+@app.put("/api/prices/{model}")
+def put_price(model: str, body: PriceIn):
+    if min(body.input_per_m, body.output_per_m, body.audio_per_m or 0) < 0:
+        raise HTTPException(400, "Giá không được âm.")
+    provider = body.provider or ("alibaba" if model.startswith("qwen") else "gemini")
+    return db.upsert_price(model, provider, body.input_per_m, body.output_per_m, body.audio_per_m, body.note)
 
 
 # ---------- lớp + đáp án ----------
@@ -181,9 +231,12 @@ def get_result(result_id: int):
 
 @app.put("/api/results/{result_id}")
 def update_result(result_id: int, body: ResultIn):
-    if not db.get_result(result_id):
+    row = db.get_result(result_id)
+    if not row:
         raise HTTPException(404, "Không tìm thấy kết quả.")
     db.update_result(result_id, edits=body.edits, student=body.student)
+    if body.edits is not None:  # số chỗ giáo viên phải sửa -> thước đo chất lượng trên trang thống kê
+        db.stats_set_edits(result_id, *service.edit_metrics(json.loads(row["result"]), body.edits))
     return {"ok": True}
 
 

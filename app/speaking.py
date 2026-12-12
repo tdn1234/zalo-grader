@@ -6,7 +6,7 @@ from pathlib import Path
 
 from pydantic import BaseModel
 
-from . import gemini, prompts
+from . import gemini, prompts, qwen
 
 
 class EndingSound(BaseModel):
@@ -27,16 +27,22 @@ class SpeakingResult(BaseModel):
     message: str
 
 
-def extract_audio(data: bytes, filename: str) -> bytes:
-    """Tách audio mono 16kHz opus 24kbps (~32 token/giây với Gemini, rẻ hơn ~8 lần so với gửi video)."""
+AUDIO_CODECS = {
+    "ogg": ["-c:a", "libopus", "-b:a", "24k"],   # Gemini: nhỏ nhất
+    "mp3": ["-c:a", "libmp3lame", "-b:a", "32k"],  # Qwen-Omni nhận mp3/wav, không chắc nhận opus
+}
+
+
+def extract_audio(data: bytes, filename: str, fmt: str = "ogg") -> bytes:
+    """Tách audio mono 16kHz (~32 token/giây với Gemini, rẻ hơn ~8 lần so với gửi video)."""
     suffix = Path(filename).suffix or ".mp4"
     with tempfile.TemporaryDirectory() as tmp:
         src = Path(tmp) / f"input{suffix}"
-        dst = Path(tmp) / "audio.ogg"
+        dst = Path(tmp) / f"audio.{fmt}"
         src.write_bytes(data)
         proc = subprocess.run(
             ["ffmpeg", "-nostdin", "-y", "-i", str(src), "-vn", "-ac", "1", "-ar", "16000",
-             "-c:a", "libopus", "-b:a", "24k", str(dst)],
+             *AUDIO_CODECS[fmt], str(dst)],
             capture_output=True,
             timeout=120,
         )
@@ -46,7 +52,17 @@ def extract_audio(data: bytes, filename: str) -> bytes:
         return dst.read_bytes()
 
 
-def grade(data: bytes, filename: str, answer: str = "") -> tuple[SpeakingResult, dict]:
+def grade(data: bytes, filename: str, answer: str = "", provider: str = "gemini") -> tuple[SpeakingResult, dict]:
+    if provider == qwen.PROVIDER:
+        audio = extract_audio(data, filename, "mp3")
+        if gemini.MOCK:
+            return _mock(), gemini.mock_usage({"AUDIO": 300, "TEXT": 1000}, provider)
+        parts = [qwen.audio_part(audio)]
+        if answer.strip():
+            parts.append(qwen.text_part(prompts.SPEAKING_ANSWER.format(answer=answer.strip())))
+        parts.append(qwen.text_part("Hãy nghe và nhận xét bài nói này."))
+        return qwen.generate_json("speaking", parts, SpeakingResult, prompts.SPEAKING_SYSTEM)
+
     audio = extract_audio(data, filename)
     if gemini.MOCK:
         return _mock(), gemini.mock_usage({"AUDIO": 320, "TEXT": 900})

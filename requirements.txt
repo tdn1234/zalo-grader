@@ -4,4 +4,5 @@ python-multipart>=0.0.9
 google-genai>=1.20
 pillow>=10.4
 pillow-heif>=0.18
+openai>=1.50  # gọi Alibaba Qwen qua API tương thích OpenAI
 tzdata>=2024.1  # múi giờ cho zoneinfo (image slim không có sẵn)

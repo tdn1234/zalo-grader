@@ -451,6 +451,162 @@ def test_watcher_waits_when_all_exhausted():
     assert it["status"] == "pending" and it["attempts"] == 0 and "có lượt lại" in it["error"]
 
 
+def test_qwen_parse_and_bbox():
+    from app.grammar import QwenGrammarResult, from_qwen
+    from app.qwen import parse_json
+
+    raw = '```json\n{"task_summary": "x", "message": "m", "corrections": [' \
+          '{"bbox_2d": [100, 200, 300, 260], "wrong": "go", "correct": "goes", "reason": "r"}]}\n```'
+    res = parse_json(raw, QwenGrammarResult)
+    g = from_qwen(res, 1600, 1200)
+    assert g.corrections[0].box_2d == [200, 100, 260, 300]          # [x1,y1,x2,y2] -> [ymin,xmin,ymax,xmax]
+    res.corrections[0].bbox_2d = [800, 600, 1600, 900]               # toạ độ pixel (model cũ) -> 0-1000
+    assert from_qwen(res, 1600, 1200).corrections[0].box_2d == [500, 500, 750, 1000]
+    try:
+        parse_json("xin lỗi, tôi không đọc được ảnh", QwenGrammarResult); raise AssertionError("phải lỗi")
+    except ValueError:
+        pass
+
+
+def _qwen_env(behaviour: dict):
+    """Giả lập Alibaba: behaviour[model] = list hành động lần lượt: 'ok', 'badjson', mã lỗi (int) hoặc chuỗi mã lỗi."""
+    import httpx
+    import openai
+
+    from app import qwen
+
+    calls = []
+    good = '{"task_summary": "t", "message": "m", "corrections": []}'
+    usage = {"prompt_tokens": 1000, "completion_tokens": 300, "total_tokens": 1300,
+             "prompt_tokens_details": {"image_tokens": 800, "text_tokens": 200, "cached_tokens": 0},
+             "completion_tokens_details": {"reasoning_tokens": 100}}
+
+    def fake(model, messages):
+        calls.append(model)
+        seq = behaviour[model]
+        act = seq.pop(0) if len(seq) > 1 else seq[0]
+        if act == "ok":
+            return good, usage
+        if act == "badjson":
+            return "Đây là kết quả: không phải JSON", usage
+        code, body_code = (act, "") if isinstance(act, int) else {"free": (403, "AllocationQuota.FreeTierOnly"),
+                                                                   "arrear": (400, "Arrearage"),
+                                                                   "throttle": (429, "Throttling.RateQuota")}[act]
+        resp = httpx.Response(code, request=httpx.Request("POST", "https://x/chat/completions"))
+        raise openai.APIStatusError(f"Error code: {code}", response=resp,
+                                    body={"error": {"code": body_code or str(code), "message": "lỗi giả lập"}})
+
+    qwen._state.clear()
+    qwen._stream = fake
+    qwen.time.sleep = lambda s: None
+    return qwen, calls
+
+
+def test_qwen_rotation_and_errors():
+    from app import gemini, qwen
+    from app.grammar import QwenGrammarResult
+
+    real = qwen._stream, dict(qwen.MODELS), qwen.time.sleep
+    qwen.MODELS["grammar"] = ["q-a", "q-b", "q-c"]
+    try:
+        # q-a bị giới hạn tốc độ, q-b hết gói miễn phí -> q-c chấm
+        q, calls = _qwen_env({"q-a": ["throttle"], "q-b": ["free"], "q-c": ["ok"]})
+        _res, usage = q.generate_json("grammar", [], QwenGrammarResult, "sys")
+        assert usage["model"] == "q-c" and usage["provider"] == "alibaba" and calls == ["q-a", "q-b", "q-c"]
+        assert usage["output"] == 200 and usage["thinking"] == 100 and usage["input_by_modality"] == {"IMAGE": 800, "TEXT": 200}
+        st = {m["model"]: m["status"] for m in q.models_status()["models"]}
+        assert st["q-a"] == "rate" and st["q-b"] == "quota" and st["q-c"] == "ready"
+
+        # JSON sai lần đầu -> nhắc lại -> được
+        q, calls = _qwen_env({"q-a": ["badjson", "ok"], "q-b": ["ok"], "q-c": ["ok"]})
+        assert q.generate_json("grammar", [], QwenGrammarResult, "sys")[1]["model"] == "q-a" and calls == ["q-a", "q-a"]
+
+        # hết tiền: báo ngay, không thử model khác
+        q, calls = _qwen_env({"q-a": ["arrear"], "q-b": ["ok"], "q-c": ["ok"]})
+        try:
+            q.generate_json("grammar", [], QwenGrammarResult, "sys"); raise AssertionError("phải lỗi")
+        except gemini.GeminiError as e:
+            assert e.code == 402 and "hết tiền" in str(e) and calls == ["q-a"]
+
+        # key sai: báo ngay
+        q, calls = _qwen_env({"q-a": [401], "q-b": ["ok"], "q-c": ["ok"]})
+        try:
+            q.generate_json("grammar", [], QwenGrammarResult, "sys"); raise AssertionError("phải lỗi")
+        except gemini.GeminiError as e:
+            assert e.code == 401 and calls == ["q-a"]
+
+        # 5xx: thử lại 1 lần rồi sang model khác; tất cả bận -> lỗi 429 có giờ thử lại
+        q, calls = _qwen_env({"q-a": [503], "q-b": ["throttle"], "q-c": [404]})
+        try:
+            q.generate_json("grammar", [], QwenGrammarResult, "sys"); raise AssertionError("phải lỗi")
+        except gemini.GeminiError as e:
+            assert e.code == 429 and e.retry_at and calls == ["q-a", "q-a", "q-b", "q-c"]
+    finally:
+        qwen._stream, qwen.time.sleep = real[0], real[2]
+        qwen.MODELS.clear(); qwen.MODELS.update(real[1])
+        qwen._state.clear()
+
+
+def test_provider_switch_cache_and_stats():
+    from app import service
+
+    assert client.get("/api/providers").json()["current"] == "gemini"      # mặc định
+    assert client.put("/api/settings/provider", json={"provider": "openai"}).status_code == 400
+    img = Image.new("RGB", (1000, 800), "#fafafa"); buf = io.BytesIO(); img.save(buf, format="JPEG")
+    data = buf.getvalue()
+    post = lambda: client.post("/api/grammar", files={"file": ("so-sanh.jpg", data, "image/jpeg")}).json()  # noqa: E731
+    try:
+        g1 = post()
+        assert g1["provider"] == "gemini" and g1["cached"] is False
+        assert client.put("/api/settings/provider", json={"provider": "alibaba"}).json()["current"] == "alibaba"
+        a1 = post()
+        assert a1["provider"] == "alibaba" and a1["cached"] is False and a1["usage"]["model"] == "mock-qwen"
+        a2 = post()
+        assert a2["cached"] is True and a2["id"] == a1["id"]               # cache riêng theo AI
+        assert client.get("/api/models").json()["provider"] == "alibaba"
+
+        # giáo viên bỏ chọn 1 lỗi, sửa nhận xét -> thống kê chất lượng
+        edits = {"message": "Sửa lại nhận xét", "corrections": [{"on": False, "correct": "goes"}, {"on": True, "correct": "an"}]}
+        client.put(f"/api/results/{a1['id']}", json={"edits": edits})
+        client.put("/api/prices/mock-qwen", json={"input_per_m": 1.0, "output_per_m": 2.0, "note": "test"})
+        s = client.get("/api/stats?days=7&kind=grammar").json()
+        q = next(m for m in s["models"] if m["model"] == "mock-qwen")
+        assert q["provider"] == "alibaba" and q["count"] == 1 and q["unchecked_rate"] == 0.5
+        assert q["answer_changed_rate"] == 0 and q["message_edited_rate"] == 1.0
+        # mock-qwen: 2000 token vào, 250 ra + 400 suy nghĩ -> (2000*1 + 650*2)/1e6
+        assert abs(q["cost_per_item"] - 0.0033) < 1e-9 and abs(q["monthly_estimate"] - 0.0033 * 900) < 1e-6
+        gm = next(m for m in s["models"] if m["model"] == "mock" and m["kind"] == "grammar")
+        assert gm["free_tier"] and gm["actual_cost_total"] == 0.0
+        assert {p["provider"] for p in s["providers"]} == {"gemini", "alibaba"}
+        assert "gemini-3.8-flash" in {p["model"] for p in client.get("/api/prices").json()["prices"]}
+    finally:
+        service.set_provider("gemini")
+
+
+def test_db_migration_old_results_table():
+    import sqlite3
+
+    from app import db
+
+    old_path = db.DB_PATH
+    tmp = Path(tempfile.mkdtemp()) / "old.db"
+    con = sqlite3.connect(tmp)
+    con.execute("CREATE TABLE results (id INTEGER PRIMARY KEY, kind TEXT NOT NULL, file_hash TEXT NOT NULL, "
+                "answer_hash TEXT NOT NULL, class_name TEXT NOT NULL DEFAULT '', student TEXT NOT NULL DEFAULT '', "
+                "filename TEXT NOT NULL DEFAULT '', answer TEXT NOT NULL DEFAULT '', result TEXT NOT NULL, edits TEXT, "
+                "image BLOB, usage TEXT, created_at TEXT NOT NULL)")
+    con.execute("INSERT INTO results(kind, file_hash, answer_hash, result, created_at) VALUES "
+                "('grammar', 'h', '', '{}', '2099-01-01T00:00:00Z')")
+    con.commit(); con.close()
+    try:
+        db.DB_PATH = tmp
+        db.init()
+        assert db.find_cached("grammar", "h", "", "gemini")["provider"] == "gemini"
+        assert db.find_cached("grammar", "h", "", "alibaba") is None
+    finally:
+        db.DB_PATH = old_path
+
+
 if __name__ == "__main__":
     tests = [v for k, v in list(globals().items()) if k.startswith("test_")]
     for t in tests:

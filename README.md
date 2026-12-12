@@ -66,8 +66,11 @@ Nếu mở từ điện thoại qua địa chỉ `http://192.168.x.x`, trình du
 ## Lưu ý
 
 - **Dữ liệu trên máy:** đáp án và lịch sử chấm (tên học sinh, ảnh bài làm, nhận xét) nằm trong thư mục `data/` cạnh mã nguồn. Muốn sao lưu thì chép thư mục này. Video không được lưu, chỉ lưu kết quả chấm.
+- **Quyền riêng tư khi dùng Alibaba:** giọng nói và ảnh bài làm của học sinh được gửi tới Alibaba Cloud (máy chủ Singapore).
 - **Quyền riêng tư:** ở gói Gemini miễn phí, Google dùng dữ liệu gửi lên để cải thiện sản phẩm, trong đó có giọng nói và bài làm của trẻ em. Muốn tránh điều này thì gắn tài khoản thanh toán cho project trong AI Studio để chuyển sang gói trả phí.
 - **Cần kiểm tra lại trước khi gửi:** Gemini có thể nghe nhầm giọng trẻ em, và vị trí khung đỏ trên chữ viết tay đôi khi bị lệch.
+- **Chọn AI (Gemini / Alibaba Qwen):** dropdown "AI" ở đầu trang, mặc định **Gemini (miễn phí)**. Muốn dùng Alibaba Qwen (trả phí, rẻ) thì điền `DASHSCOPE_API_KEY` trong `.env` (Alibaba Cloud Model Studio, khu vực Singapore) rồi chạy lại `docker compose up -d --build`. Lựa chọn áp dụng cho cả kéo thả lẫn thư mục theo dõi; mở lại app luôn quay về Gemini để tránh quên bị tính tiền. Alibaba lỗi thì app báo lỗi, không tự chuyển sang Gemini. Mỗi AI có kết quả lưu riêng: đổi AI rồi thả lại bài cũ thì AI mới chấm lại để so sánh.
+- **Trang "Thống kê so sánh":** so sánh từng model về chi phí mỗi bài, thời gian chấm, tỷ lệ gọi lỗi và **tỷ lệ bạn phải sửa** (lỗi bỏ chọn, đáp án đỏ sửa, nhận xét sửa), lọc theo 7/30/90 ngày và loại bài. Bảng giá sửa được ngay trên trang (giá điền sẵn là giá tham khảo 12/2026, cần kiểm tra lại). Số liệu thống kê giữ 1 năm, không có tên hay bài làm của học sinh.
 - **Xoay vòng model:** gói miễn phí tính hạn mức riêng cho từng model Gemini. Khi một model hết lượt, app tự chuyển sang model tiếp theo trong `GEMINI_MODELS` (xem `.env.example`). Bấm nút **Model** ở góc trên để xem model nào còn lượt; hạn mức ngày đặt lại khoảng 15:00 giờ Việt Nam (14:00 vào mùa hè). Mỗi card ghi rõ bài được chấm bằng model nào. Bản "lite" xếp cuối, có thể nghe phát âm kém hơn; thấy kết quả không ổn thì bấm **Chấm lại** khi model tốt có lượt trở lại.
 - **Giới hạn gói miễn phí:** khoảng 30 bài mỗi ngày, mỗi video dưới 20 giây, là dư sức. Nếu gặp lỗi "vượt giới hạn", hãy đợi khoảng một phút rồi bấm **Chấm lại**.
 
@@ -76,7 +79,10 @@ Nếu mở từ điện thoại qua địa chỉ `http://192.168.x.x`, trình du
 ```
 app/main.py        API FastAPI: chấm bài, lớp/đáp án, lịch sử
 app/db.py          SQLite: đáp án theo lớp, kết quả chấm (cache 30 ngày), hàng chờ thư mục theo dõi
-app/service.py     logic chấm dùng chung (cache, giới hạn số bài chấm cùng lúc)
+app/service.py     logic chấm dùng chung (chọn AI, cache, giới hạn số bài chấm cùng lúc)
+app/qwen.py        gọi Alibaba Qwen (API tương thích OpenAI), xoay vòng model Qwen
+app/stats.py       số liệu trang thống kê so sánh
+app/static/thong-ke.html  trang thống kê so sánh AI
 app/watcher.py     thư mục theo dõi: quét, chấm, chuyển vào da-cham/
 app/speaking.py    tách audio bằng ffmpeg rồi gọi Gemini (phát âm)
 app/grammar.py     chuẩn hoá ảnh (xoay theo EXIF, thu nhỏ) rồi gọi Gemini (khung lỗi)

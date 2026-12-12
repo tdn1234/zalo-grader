@@ -86,7 +86,7 @@ def _usage(res, model: str) -> dict:
     """Rút số token từ usage_metadata để hiển thị ở frontend."""
     u = getattr(res, "usage_metadata", None)
     if u is None:
-        return {"model": model}
+        return {"model": model, "provider": "gemini"}
     by_mod = {str(getattr(d.modality, "value", d.modality)): d.token_count or 0
               for d in (u.prompt_tokens_details or [])}
     return {
@@ -96,13 +96,15 @@ def _usage(res, model: str) -> dict:
         "total": u.total_token_count or 0,
         "input_by_modality": by_mod,
         "model": model,
+        "provider": "gemini",
     }
 
 
-def mock_usage(input_by_modality: dict) -> dict:
+def mock_usage(input_by_modality: dict, provider: str = "gemini") -> dict:
     inp = sum(input_by_modality.values())
     return {"input": inp, "output": 250, "thinking": 400, "total": inp + 650,
-            "input_by_modality": input_by_modality, "model": "mock"}
+            "input_by_modality": input_by_modality, "model": "mock" if provider == "gemini" else "mock-qwen",
+            "provider": provider}
 
 
 # ---------- trạng thái model ----------

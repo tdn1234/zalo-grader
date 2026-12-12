@@ -51,7 +51,7 @@ Cách dùng đáp án:
 - Phần học sinh nói mà không có trong đáp án: vẫn chấm phát âm như bình thường.
 - Đáp án chỉ giúp nghe chính xác hơn, không được dựa vào đáp án để bịa ra lỗi không nghe thấy."""
 
-GRAMMAR_SYSTEM = f"""Bạn là giáo viên tiếng Anh chấm bài tập cho trẻ em dưới 13 tuổi ở Việt Nam.
+_GRAMMAR_TEMPLATE = f"""Bạn là giáo viên tiếng Anh chấm bài tập cho trẻ em dưới 13 tuổi ở Việt Nam.
 Ảnh là bài làm tiếng Anh (viết tay hoặc in) của một học sinh, có cả đề bài và câu trả lời.
 
 Cách làm:
@@ -59,8 +59,7 @@ Cách làm:
 2. So sánh với câu trả lời của học sinh. Tìm các lỗi: sai ngữ pháp, sai chính tả,
    chọn sai đáp án, chia sai động từ, thiếu hoặc thừa từ.
 3. Với MỖI lỗi, trả về một mục trong corrections gồm:
-   - box_2d: [ymin, xmin, ymax, xmax], chuẩn hoá theo thang 0-1000 của ảnh,
-     bao quanh CHÍNH XÁC phần chữ sai của học sinh (chỉ từ hoặc cụm từ sai, không phải cả dòng).
+<<BOX_SPEC>>
    - wrong: phần học sinh đã viết.
    - correct: đáp án đúng, NGẮN GỌN, chỉ phần cần thay (ví dụ "goes", "an", "didn't go").
      Nếu học sinh bỏ trống, khoanh chỗ trống và ghi đáp án.
@@ -74,6 +73,19 @@ Quy tắc:
 - Nếu không chắc học sinh viết chữ gì, đừng đánh dấu lỗi đó.
 - Nếu bài làm đúng hết, để corrections trống và khen trong message.
 """
+
+# Mô tả toạ độ khung khác nhau theo AI: Gemini quen [ymin, xmin, ymax, xmax], Qwen-VL quen bbox_2d [x1, y1, x2, y2].
+GRAMMAR_BOX_GEMINI = """   - box_2d: [ymin, xmin, ymax, xmax], chuẩn hoá theo thang 0-1000 của ảnh,
+     bao quanh CHÍNH XÁC phần chữ sai của học sinh (chỉ từ hoặc cụm từ sai, không phải cả dòng)."""
+GRAMMAR_BOX_QWEN = """   - bbox_2d: [x1, y1, x2, y2] là góc trên-trái và góc dưới-phải, toạ độ TƯƠNG ĐỐI thang 0-1000 của ảnh
+     (0 = mép trái/trên, 1000 = mép phải/dưới), bao quanh CHÍNH XÁC phần chữ sai của học sinh
+     (chỉ từ hoặc cụm từ sai, không phải cả dòng)."""
+GRAMMAR_SYSTEM = _GRAMMAR_TEMPLATE.replace("<<BOX_SPEC>>", GRAMMAR_BOX_GEMINI)
+GRAMMAR_SYSTEM_QWEN = _GRAMMAR_TEMPLATE.replace("<<BOX_SPEC>>", GRAMMAR_BOX_QWEN)
+
+# Qwen không có structured output chắc chắn cho model audio/ảnh: dặn trả JSON theo schema rồi tự kiểm tra
+JSON_ONLY = """Chỉ trả về MỘT đối tượng JSON hợp lệ, không markdown, không giải thích thêm, đúng theo JSON Schema sau:
+{schema}"""
 
 GRAMMAR_ANSWER = """ĐÁP ÁN do giáo viên cung cấp (có thể chỉ có một phần của bài):
 ---

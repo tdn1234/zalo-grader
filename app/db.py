@@ -11,6 +11,21 @@ from pathlib import Path
 DATA_DIR = Path(os.getenv("DATA_DIR", "data"))
 DB_PATH = DATA_DIR / "grader.db"
 RETENTION_DAYS = int(os.getenv("RETENTION_DAYS", "30"))
+STATS_DAYS = int(os.getenv("STATS_DAYS", "365"))  # số liệu thống kê (không có dữ liệu học sinh) giữ lâu hơn
+# Giá tham khảo (USD/1 triệu token) tìm được 12/2026, CẦN KIỂM TRA lại trên trang giá chính thức
+DEFAULT_PRICES = [
+    # model, provider, input, output, audio, ghi chú
+    ("gemini-3.8-flash", "gemini", 0.75, 3.75, 0.75, "Giá khuyến mãi đến 31/12/2026; sau đó khoảng 1,50 / 7,50"),
+    ("gemini-3.7-flash", "gemini", 0.75, 3.75, 0.75, "Chưa xác minh, tạm lấy như 3.8-flash"),
+    ("gemini-3.6-flash", "gemini", 0.75, 3.75, 0.75, "Chưa xác minh, tạm lấy như 3.8-flash"),
+    ("gemini-3.5-flash", "gemini", 0.75, 3.75, 0.75, "Chưa xác minh, tạm lấy như 3.8-flash"),
+    ("gemini-2.5-flash", "gemini", 0.30, 2.50, 1.00, "Giá cũ của 2.5 Flash, chưa xác minh lại"),
+    ("gemini-3.5-flash-lite", "gemini", 0.10, 0.40, 0.30, "Chưa xác minh, tạm lấy như 2.5-flash-lite"),
+    ("gemini-2.5-flash-lite", "gemini", 0.10, 0.40, 0.30, "Giá cũ của 2.5 Flash-Lite, chưa xác minh lại"),
+    ("qwen3.8-omni-flash", "alibaba", 0.15, 0.47, 0.15, "Nguồn mâu thuẫn: có nơi ghi audio vào 3,81"),
+    ("qwen3-vl-plus", "alibaba", 0.20, 1.60, None, "Singapore, yêu cầu dưới 32K token"),
+    ("qwen3-vl-flash", "alibaba", 0.05, 0.40, None, "Singapore, yêu cầu dưới 32K token"),
+]
 DEFAULT_CLASSES = ["k1.1", "k2.1", "k2.2", "k3.1", "k3.2", "k4.1", "k4.2", "k5", "k6.1", "k6.2", "k7"]
 ANSWER_FIELD = {"speaking": "speaking_answer", "grammar": "grammar_answer"}
 
@@ -56,6 +71,34 @@ CREATE TABLE IF NOT EXISTS inbox (
     updated_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_inbox_status ON inbox(status);
+CREATE TABLE IF NOT EXISTS grading_stats (   -- số liệu so sánh model, giữ STATS_DAYS ngày, KHÔNG có dữ liệu học sinh
+    id INTEGER PRIMARY KEY,
+    result_id INTEGER,
+    created_at TEXT NOT NULL,
+    provider TEXT NOT NULL,
+    model TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    latency_ms INTEGER NOT NULL,
+    input_tokens INTEGER NOT NULL DEFAULT 0,
+    output_tokens INTEGER NOT NULL DEFAULT 0,
+    thinking_tokens INTEGER NOT NULL DEFAULT 0,
+    audio_tokens INTEGER NOT NULL DEFAULT 0,
+    n_corrections INTEGER NOT NULL DEFAULT 0,
+    n_unchecked INTEGER NOT NULL DEFAULT 0,       -- lỗi giáo viên bỏ chọn (AI đánh dấu nhầm)
+    n_answer_changed INTEGER NOT NULL DEFAULT 0,  -- đáp án đỏ giáo viên phải sửa
+    message_edited INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_stats_created ON grading_stats(created_at);
+CREATE INDEX IF NOT EXISTS idx_stats_result ON grading_stats(result_id);
+CREATE TABLE IF NOT EXISTS prices (           -- USD / 1 triệu token, giáo viên sửa được trên trang thống kê
+    model TEXT PRIMARY KEY,
+    provider TEXT NOT NULL,
+    input_per_m REAL NOT NULL,
+    output_per_m REAL NOT NULL,                 -- gồm cả token suy nghĩ
+    audio_per_m REAL,                           -- NULL = như input_per_m
+    note TEXT NOT NULL DEFAULT '',
+    updated_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS model_usage (   -- số lần gọi mỗi model theo ngày hạn mức (giờ Thái Bình Dương)
     day TEXT NOT NULL,
     model TEXT NOT NULL,
@@ -94,6 +137,13 @@ def init() -> None:
     with _conn() as con:
         con.execute("PRAGMA journal_mode=WAL")
         con.executescript(SCHEMA)
+        cols = {r[1] for r in con.execute("PRAGMA table_info(results)")}
+        if "provider" not in cols:  # DB cũ: thêm cột, kết quả cũ đều do Gemini chấm
+            con.execute("ALTER TABLE results ADD COLUMN provider TEXT NOT NULL DEFAULT 'gemini'")
+        if "latency_ms" not in cols:
+            con.execute("ALTER TABLE results ADD COLUMN latency_ms INTEGER")
+        con.executemany("INSERT OR IGNORE INTO prices(model, provider, input_per_m, output_per_m, audio_per_m, note, "
+                        "updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)", [(*p, _iso(_now())) for p in DEFAULT_PRICES])
         if con.execute("SELECT COUNT(*) FROM classes").fetchone()[0] == 0:
             con.executemany("INSERT INTO classes(name, updated_at) VALUES (?, ?)",
                             [(n, _iso(_now())) for n in DEFAULT_CLASSES])
@@ -168,26 +218,37 @@ def delete_class(class_id: int) -> bool:
 
 
 # ---------- kết quả chấm ----------
-def find_cached(kind: str, file_hash: str, ans_hash: str) -> dict | None:
+def find_cached(kind: str, file_hash: str, ans_hash: str, provider: str = "gemini") -> dict | None:
     with _conn() as con:
         r = con.execute(
-            "SELECT * FROM results WHERE kind = ? AND file_hash = ? AND answer_hash = ? AND created_at >= ? "
-            "ORDER BY id DESC LIMIT 1",
-            (kind, file_hash, ans_hash, _cutoff()),
+            "SELECT * FROM results WHERE kind = ? AND file_hash = ? AND answer_hash = ? AND provider = ? "
+            "AND created_at >= ? ORDER BY id DESC LIMIT 1",
+            (kind, file_hash, ans_hash, provider, _cutoff()),
         ).fetchone()
     return dict(r) if r else None
 
 
 def save_result(*, kind: str, file_hash: str, answer: str, class_name: str, student: str, filename: str,
-                result: dict, usage: dict, image: bytes | None = None) -> dict:
+                result: dict, usage: dict, image: bytes | None = None, provider: str = "gemini",
+                latency_ms: int | None = None) -> dict:
+    now = _iso(_now())
     with _conn() as con:
         cur = con.execute(
             "INSERT INTO results(kind, file_hash, answer_hash, class_name, student, filename, answer, result, "
-            "image, usage, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "image, usage, provider, latency_ms, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (kind, file_hash, answer_hash(answer), class_name, student.strip(), filename, (answer or "").strip(),
-             json.dumps(result, ensure_ascii=False), image, json.dumps(usage), _iso(_now())),
+             json.dumps(result, ensure_ascii=False), image, json.dumps(usage), provider, latency_ms, now),
         )
         new_id = cur.lastrowid
+        if latency_ms is not None:  # số liệu so sánh model (chỉ khi thật sự gọi AI)
+            mods = usage.get("input_by_modality") or {}
+            con.execute(
+                "INSERT INTO grading_stats(result_id, created_at, provider, model, kind, latency_ms, input_tokens, "
+                "output_tokens, thinking_tokens, audio_tokens, n_corrections) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (new_id, now, provider, usage.get("model", ""), kind, latency_ms, usage.get("input", 0),
+                 usage.get("output", 0), usage.get("thinking", 0), mods.get("AUDIO", 0),
+                 len(result.get("corrections", []))),
+            )
     return get_result(new_id)
 
 
@@ -218,7 +279,8 @@ def delete_result(result_id: int) -> bool:
 
 
 def history(kind: str = "", class_name: str = "", q: str = "", limit: int = 200) -> list[dict]:
-    sql = "SELECT id, kind, class_name, student, filename, answer != '' AS has_answer, result, usage, created_at " \
+    sql = "SELECT id, kind, class_name, student, filename, answer != '' AS has_answer, result, usage, provider, " \
+          "created_at " \
           "FROM results WHERE created_at >= ?"
     args: list = [_cutoff()]
     if kind:
@@ -244,7 +306,9 @@ def history(kind: str = "", class_name: str = "", q: str = "", limit: int = 200)
 
 def purge_expired() -> int:
     with _conn() as con:
-        con.execute("DELETE FROM model_usage WHERE day < ?", ((_now() - timedelta(days=7)).strftime("%Y-%m-%d"),))
+        stats_cut = _now() - timedelta(days=STATS_DAYS)
+        con.execute("DELETE FROM model_usage WHERE day < ?", (stats_cut.strftime("%Y-%m-%d"),))
+        con.execute("DELETE FROM grading_stats WHERE created_at < ?", (_iso(stats_cut),))
         con.execute("DELETE FROM inbox WHERE created_at < ? AND status != 'grading'", (_cutoff(),))
         return con.execute("DELETE FROM results WHERE created_at < ?", (_cutoff(),)).rowcount
 
@@ -325,6 +389,45 @@ def model_usage_get(day: str) -> dict[str, dict]:
     with _conn() as con:
         rows = con.execute("SELECT model, ok, fail FROM model_usage WHERE day = ?", (day,)).fetchall()
     return {r["model"]: {"ok": r["ok"], "fail": r["fail"]} for r in rows}
+
+
+# ---------- thống kê + bảng giá ----------
+def stats_set_edits(result_id: int, n_unchecked: int, n_answer_changed: int, message_edited: bool) -> None:
+    with _conn() as con:
+        con.execute("UPDATE grading_stats SET n_unchecked = ?, n_answer_changed = ?, message_edited = ? "
+                    "WHERE result_id = ?", (n_unchecked, n_answer_changed, int(message_edited), result_id))
+
+
+def stats_rows(since_iso: str, kind: str = "") -> list[dict]:
+    sql, args = "SELECT * FROM grading_stats WHERE created_at >= ?", [since_iso]
+    if kind:
+        sql += " AND kind = ?"; args.append(kind)
+    with _conn() as con:
+        return [dict(r) for r in con.execute(sql, args).fetchall()]
+
+
+def model_usage_since(day: str) -> dict[str, dict]:
+    with _conn() as con:
+        rows = con.execute("SELECT model, SUM(ok) AS ok, SUM(fail) AS fail FROM model_usage WHERE day >= ? "
+                           "GROUP BY model", (day,)).fetchall()
+    return {r["model"]: {"ok": r["ok"], "fail": r["fail"]} for r in rows}
+
+
+def list_prices() -> list[dict]:
+    with _conn() as con:
+        return [dict(r) for r in con.execute("SELECT * FROM prices ORDER BY provider, model").fetchall()]
+
+
+def upsert_price(model: str, provider: str, input_per_m: float, output_per_m: float, audio_per_m: float | None,
+                 note: str) -> dict:
+    with _conn() as con:
+        con.execute(
+            "INSERT INTO prices(model, provider, input_per_m, output_per_m, audio_per_m, note, updated_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(model) DO UPDATE SET provider = excluded.provider, "
+            "input_per_m = excluded.input_per_m, output_per_m = excluded.output_per_m, "
+            "audio_per_m = excluded.audio_per_m, note = excluded.note, updated_at = excluded.updated_at",
+            (model.strip(), provider, input_per_m, output_per_m, audio_per_m, note.strip(), _iso(_now())))
+        return dict(con.execute("SELECT * FROM prices WHERE model = ?", (model.strip(),)).fetchone())
 
 
 def iso_at(epoch: float) -> str:

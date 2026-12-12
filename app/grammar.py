@@ -5,7 +5,7 @@ import io
 from PIL import Image, ImageOps
 from pydantic import BaseModel
 
-from . import gemini, prompts
+from . import gemini, prompts, qwen
 
 try:  # ảnh HEIC từ iPhone
     from pillow_heif import register_heif_opener
@@ -28,6 +28,34 @@ class GrammarResult(BaseModel):
     task_summary: str
     corrections: list[Correction]
     message: str
+
+
+class QwenCorrection(BaseModel):
+    bbox_2d: list[float]  # [x1, y1, x2, y2] thang 0-1000 (Qwen3-VL); model cũ có thể trả pixel
+    wrong: str
+    correct: str
+    reason: str
+
+
+class QwenGrammarResult(BaseModel):
+    task_summary: str
+    corrections: list[QwenCorrection]
+    message: str
+
+
+def from_qwen(res: QwenGrammarResult, width: int, height: int) -> GrammarResult:
+    """Đổi bbox_2d [x1, y1, x2, y2] của Qwen sang box_2d [ymin, xmin, ymax, xmax] thang 0-1000 mà app dùng."""
+    out = []
+    for c in res.corrections:
+        if len(c.bbox_2d) != 4:
+            continue
+        x1, y1, x2, y2 = c.bbox_2d
+        if max(c.bbox_2d) > 1000:  # toạ độ pixel (Qwen2.5-VL) -> quy về 0-1000
+            x1, x2 = x1 * 1000 / width, x2 * 1000 / width
+            y1, y2 = y1 * 1000 / height, y2 * 1000 / height
+        out.append(Correction(box_2d=[round(min(y1, y2)), round(min(x1, x2)), round(max(y1, y2)), round(max(x1, x2))],
+                              wrong=c.wrong, correct=c.correct, reason=c.reason))
+    return GrammarResult(task_summary=res.task_summary, corrections=out, message=res.message)
 
 
 def prepare_image(data: bytes) -> bytes:
@@ -59,8 +87,19 @@ def _clean(result: GrammarResult) -> GrammarResult:
     return result
 
 
-def grade(data: bytes, answer: str = "") -> tuple[bytes, GrammarResult, dict]:
+def grade(data: bytes, answer: str = "", provider: str = "gemini") -> tuple[bytes, GrammarResult, dict]:
     image = prepare_image(data)
+    if provider == qwen.PROVIDER:
+        if gemini.MOCK:
+            return image, _mock(), gemini.mock_usage({"IMAGE": 1200, "TEXT": 800}, provider)
+        parts = [qwen.image_part(image)]
+        if answer.strip():
+            parts.append(qwen.text_part(prompts.GRAMMAR_ANSWER.format(answer=answer.strip())))
+        parts.append(qwen.text_part("Hãy chấm bài làm trong ảnh này."))
+        res, usage = qwen.generate_json("grammar", parts, QwenGrammarResult, prompts.GRAMMAR_SYSTEM_QWEN)
+        w, h = Image.open(io.BytesIO(image)).size
+        return image, _clean(from_qwen(res, w, h)), usage
+
     if gemini.MOCK:
         return image, _mock(), gemini.mock_usage({"IMAGE": 1100, "TEXT": 700})
 
