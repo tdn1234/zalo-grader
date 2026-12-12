@@ -5,4 +5,7 @@ services:
     ports:
       # Chỉ mở trên máy này. Muốn dùng từ điện thoại cùng wifi: đổi thành "8000:8000"
       - "127.0.0.1:8000:8000"
+    volumes:
+      # Đáp án và lịch sử chấm (SQLite). Giữ nguyên khi rebuild; xoá thư mục này là mất dữ liệu.
+      - ./data:/srv/data
     restart: unless-stopped

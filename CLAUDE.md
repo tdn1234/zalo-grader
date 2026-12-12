@@ -6,31 +6,47 @@ Giáo viên tự tải video hoặc ảnh từ Zalo về, kéo thả vào web ap
 
 Ngôn ngữ giao tiếp với người dùng: **tiếng Việt**.
 
+## Quy trình làm việc (BẮT BUỘC)
+
+- **Thảo luận và lập kế hoạch trước, chưa code ngay.** Khi nhận yêu cầu mới (tính năng, sửa lỗi, refactor), trước hết hãy:
+  1. Đặt câu hỏi để làm rõ yêu cầu, phạm vi và các điểm còn mơ hồ.
+  2. Đưa ra kế hoạch ngắn gọn: các bước, file sẽ sửa, phương án đề xuất (kèm lý do).
+  3. **Chờ người dùng xác nhận** rồi mới bắt đầu implement.
+- Chỉ bỏ qua bước xác nhận khi người dùng nói rõ là cứ làm luôn.
+
 ## Tính năng hiện có
 
 1. **Chấm phát âm** (`/api/speaking`): nhận video hoặc audio.
    - ffmpeg tách âm thanh: mono, 16kHz, opus 24kbps (gửi audio rẻ hơn gửi video khoảng 8 lần).
    - Gemini trả về JSON: `transcript`, `ending_sounds[]`, `pronunciation[]`, `message`.
-   - `message`: 5–6 câu tiếng Việt, xưng "cô" và gọi "con". Tập trung vào phát âm và các từ quan trọng bị thiếu âm cuối. **Không chấm điểm.**
+   - `message`: tiếng Việt, gọi "con". Dòng 1 nhận xét chung (tốc độ, độ rõ), mỗi dòng sau là `Từ "x": cách sửa` (tối đa 5). Không khen hay động viên chung chung, không emoji. **Không chấm điểm.**
    - Video chỉ có giọng học sinh. Mỗi video dưới 20 giây. Khoảng 30 bài mỗi ngày.
-   - "Nội dung bài nói" là tuỳ chọn, gửi kèm để Gemini tham khảo.
 2. **Chấm ngữ pháp qua ảnh** (`/api/grammar`):
    - Ảnh được xoay theo EXIF, thu nhỏ còn 1600px và lưu JPEG. Ảnh này dùng cho cả Gemini lẫn canvas, nên toạ độ khung luôn khớp.
    - **Không có đáp án sẵn.** Gemini tự đọc đề, tự giải, rồi trả về `corrections[]`, mỗi mục gồm `box_2d` ([ymin, xmin, ymax, xmax], thang 0–1000), `wrong`, `correct`, `reason`.
    - Frontend vẽ **khung chữ nhật đỏ** quanh lỗi và **chữ đỏ ghi đáp án** bên cạnh, trên canvas. Thứ tự ưu tiên vị trí chữ: bên phải, bên trái, phía trên.
    - Giáo viên có thể bỏ chọn lỗi Gemini đánh dấu nhầm hoặc sửa đáp án, ảnh vẽ lại ngay. Sau đó Copy ảnh (clipboard PNG) hoặc Tải ảnh.
-3. **Không lưu lịch sử, không cơ sở dữ liệu.** Ứng dụng không giữ trạng thái.
+3. **Đáp án theo lớp** (tuỳ chọn): bảng `classes`, tạo sẵn k1.1, k2.1, k2.2, k3.1, k3.2, k4.1, k4.2, k5, k6.1, k6.2, k7. Có thể thêm, đổi tên, xoá lớp trên giao diện.
+   - Mỗi lớp chỉ giữ **đáp án mới nhất**: `speaking_answer` và `grammar_answer` (text), lưu lâu dài.
+   - Đáp án có thể chỉ có một phần: câu nào có thì chấm theo đáp án, câu nào không có thì Gemini tự giải (`SPEAKING_ANSWER`, `GRAMMAR_ANSWER` trong prompts.py).
+   - Chọn lớp cho **từng file** (dropdown trên card). File sau mặc định dùng lớp chọn gần nhất (localStorage `lastClass`). Đổi lớp trên card thì card đó chấm lại.
+   - Quản lý đáp án ngay trên màn hình chấm (nút "✎ Sửa đáp án").
+4. **Lưu kết quả (cache + lịch sử)** trong bảng `results`, tự xoá sau `RETENTION_DAYS` (mặc định 30) ngày **kể từ lúc chấm**. Việc dọn chạy khi khởi động và mỗi 24 giờ.
+   - Key cache: `kind + sha256(file gốc) + sha256(đáp án)`. Lớp khác nhưng cùng đáp án thì dùng chung cache. Sửa đáp án thì chấm lại. Nút "Chấm lại" gửi `force=1`.
+   - Mỗi kết quả lưu kèm bản sao đáp án lúc chấm, tên học sinh (tuỳ chọn), tên lớp, bản sửa của giáo viên (`edits`: nhận xét, lỗi bỏ chọn, đáp án đỏ đã sửa). Bài ngữ pháp lưu thêm ảnh JPEG đã chuẩn hoá. **Video không được lưu.**
+   - Mục "Lịch sử chấm": lọc theo loại bài, lớp, tìm theo tên học sinh hoặc tên file; mở lại card; xoá.
 
 ## Kiến trúc
 
 ```
-app/main.py        FastAPI; semaphore MAX_CONCURRENCY (mặc định 2); phục vụ static
+app/main.py        FastAPI; semaphore MAX_CONCURRENCY (mặc định 2); API lớp/đáp án, lịch sử; vòng dọn dữ liệu; phục vụ static
+app/db.py          SQLite (data/grader.db, đổi bằng DATA_DIR): classes, results; cache, history, purge_expired()
 app/gemini.py      generate_json(): structured output (pydantic schema), retry 429/5xx, MOCK_GEMINI
 app/speaking.py    extract_audio() + grade() + SpeakingResult
 app/grammar.py     prepare_image() + _clean() kẹp toạ độ box + GrammarResult; hỗ trợ HEIC
 app/prompts.py     TẤT CẢ prompt và cách xưng hô (sửa ở đây để đổi giọng văn)
-app/static/index.html  vanilla JS: hàng đợi phía client (2 file cùng lúc), card kết quả, canvas draw()
-tests/smoke_test.py    kiểm tra endpoint ở chế độ MOCK (không cần API key)
+app/static/index.html  vanilla JS: hàng đợi phía client (2 file cùng lúc), card kết quả, canvas draw(), panel đáp án, lịch sử
+tests/smoke_test.py    kiểm tra endpoint, cache, lịch sử, dọn dữ liệu ở chế độ MOCK (không cần API key, DB tạm)
 ```
 
 Stack: Python 3.12, FastAPI, google-genai SDK, Pillow (+pillow-heif), ffmpeg, Docker.
@@ -50,6 +66,9 @@ MOCK_GEMINI=1 uvicorn app.main:app --reload    # chế độ giả lập, không
 
 # Smoke test (MOCK, cần ffmpeg): pip install -r requirements-dev.txt
 python tests/smoke_test.py
+# Máy không có ffmpeg/python deps: chạy trong image Docker
+docker build -t zalo-grader-test . && docker run --rm -v "$PWD":/repo -w /repo zalo-grader-test \
+  sh -c "pip install -q -r requirements-dev.txt && python tests/smoke_test.py"
 ```
 
 ## Trạng thái
@@ -58,7 +77,7 @@ python tests/smoke_test.py
 - [x] Schema pydantic đã được kiểm tra là hợp lệ với `types.GenerateContentConfig`.
 - [ ] **CHƯA test với Gemini thật** (lúc viết code không có API key). Việc đầu tiên cần làm:
   - Chạy với 3–5 video và ảnh thật.
-  - Kiểm tra `message` có đúng 5–6 câu, xưng hô đúng, không bịa lỗi.
+  - Kiểm tra `message` có đúng định dạng từng dòng, xưng hô đúng, không bịa lỗi.
   - Kiểm tra `box_2d` có khoanh đúng chữ viết tay không (độ lệch, khung quá to hay quá nhỏ).
   - Kiểm tra tên model `gemini-flash-latest` còn hợp lệ không.
 
@@ -83,4 +102,5 @@ python tests/smoke_test.py
 
 - Gói Gemini miễn phí dùng dữ liệu gửi lên để cải thiện sản phẩm, trong đó có giọng nói của trẻ em. Đã ghi lưu ý trong README.
 - `navigator.clipboard.write` (copy ảnh) chỉ chạy trên `localhost` hoặc HTTPS.
+- Thư mục `data/` (volume Docker `./data:/srv/data`, đã gitignore) chứa tên, ảnh bài làm và nhận xét của học sinh. Chỉ nằm trên máy giáo viên.
 - Phần giao diện và prompt đều dùng tiếng Việt. Giữ nguyên tiếng Việt khi sửa.

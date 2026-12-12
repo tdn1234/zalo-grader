@@ -5,7 +5,10 @@
 - **Video hoặc audio → chấm phát âm.** Ứng dụng tách âm thanh bằng ffmpeg rồi gửi cho Gemini. Kết quả là nhận xét 5–6 câu, xưng "cô" và gọi "con", có nhắc các từ quan trọng bị thiếu âm cuối.
 - **Ảnh bài làm → chấm ngữ pháp.** Gemini đọc đề, tự giải và tìm lỗi. Ứng dụng khoanh đỏ chỗ sai và ghi đáp án màu đỏ bên cạnh.
 
-Ứng dụng không chấm điểm và không lưu lịch sử. Bạn sao chép nhận xét hoặc ảnh đã sửa rồi tự dán vào Zalo.
+Ứng dụng không chấm điểm. Bạn sao chép nhận xét hoặc ảnh đã sửa rồi tự dán vào Zalo.
+
+- **Đáp án theo lớp (tuỳ chọn):** mỗi lớp (k1.1 … k7) có một đáp án video và một đáp án ngữ pháp, lưu lâu dài. Câu nào có trong đáp án thì Gemini chấm theo đáp án, câu nào không có thì Gemini tự giải.
+- **Lưu kết quả 30 ngày:** gửi lại đúng file đó với cùng đáp án thì ứng dụng lấy kết quả đã lưu, không gọi Gemini nữa. Có trang lịch sử để xem lại. Quá 30 ngày thì kết quả tự xoá.
 
 ## Chạy bằng Docker (Windows / Mac / Linux)
 
@@ -32,14 +35,17 @@ Nếu muốn thử giao diện mà chưa có key, đặt `MOCK_GEMINI=1` trong f
 4. **Bài ngữ pháp:**
    - Bỏ chọn những lỗi Gemini đánh dấu nhầm, hoặc sửa đáp án trong ô màu đỏ. Ảnh được vẽ lại ngay.
    - Bấm **Copy ảnh đã sửa** rồi dán vào Zalo bằng Ctrl+V, hoặc bấm **Tải ảnh**.
-5. Mục "Nội dung bài nói" là tuỳ chọn. Dán câu mẫu của bài hôm nay vào đó thì Gemini chấm phát âm chính xác hơn.
+5. **Đáp án:** chọn lớp ở ô "Lớp", bấm **✎ Sửa đáp án**, dán đáp án video và/hoặc ngữ pháp mới nhất rồi bấm **Lưu đáp án**. Mỗi lớp chỉ giữ đáp án mới nhất. Đáp án ngữ pháp có thể chỉ ghi một phần, ví dụ `1. goes  2. an`.
+6. **Chọn lớp cho từng bài:** file kéo vào sẽ dùng lớp đang chọn. Mỗi card có ô lớp riêng; đổi lớp trên card thì bài đó được chấm lại theo đáp án lớp mới, và các file sau cũng mặc định dùng lớp này. Ô tên học sinh là tuỳ chọn, dùng để tìm trong lịch sử.
+7. **Kết quả đã lưu:** nếu card ghi "lấy từ bộ nhớ" nghĩa là bài này đã chấm rồi, không tốn token. Muốn Gemini chấm mới thì bấm **Chấm lại**. Những gì bạn sửa (nhận xét, lỗi bỏ chọn, đáp án đỏ) được tự lưu.
+8. **Lịch sử chấm:** mở mục "Lịch sử chấm" để lọc theo loại bài, lớp, hoặc tìm theo tên học sinh hay tên file. Bấm **Mở** để xem lại và copy.
 
 ## Tuỳ chỉnh
 
 | Muốn đổi | Sửa ở đâu |
 |---|---|
 | Giọng văn, độ dài, cách xưng hô, tiêu chí chấm | `app/prompts.py` |
-| Model Gemini, số bài chấm cùng lúc | `.env` |
+| Model Gemini, số bài chấm cùng lúc, số ngày lưu kết quả | `.env` |
 | Màu, cỡ chữ, vị trí đáp án đỏ trên ảnh | hàm `draw()` trong `app/static/index.html` |
 | Mở cho điện thoại trong cùng mạng wifi | `docker-compose.yml`: đổi thành `"8000:8000"` |
 
@@ -47,6 +53,7 @@ Nếu mở từ điện thoại qua địa chỉ `http://192.168.x.x`, trình du
 
 ## Lưu ý
 
+- **Dữ liệu trên máy:** đáp án và lịch sử chấm (tên học sinh, ảnh bài làm, nhận xét) nằm trong thư mục `data/` cạnh mã nguồn. Muốn sao lưu thì chép thư mục này. Video không được lưu, chỉ lưu kết quả chấm.
 - **Quyền riêng tư:** ở gói Gemini miễn phí, Google dùng dữ liệu gửi lên để cải thiện sản phẩm, trong đó có giọng nói và bài làm của trẻ em. Muốn tránh điều này thì gắn tài khoản thanh toán cho project trong AI Studio để chuyển sang gói trả phí.
 - **Cần kiểm tra lại trước khi gửi:** Gemini có thể nghe nhầm giọng trẻ em, và vị trí khung đỏ trên chữ viết tay đôi khi bị lệch.
 - **Giới hạn gói miễn phí:** khoảng 30 bài mỗi ngày, mỗi video dưới 20 giây, là dư sức. Nếu gặp lỗi "vượt giới hạn", hãy đợi khoảng một phút rồi bấm **Chấm lại**.
@@ -54,7 +61,8 @@ Nếu mở từ điện thoại qua địa chỉ `http://192.168.x.x`, trình du
 ## Cấu trúc
 
 ```
-app/main.py        API FastAPI: /api/speaking, /api/grammar
+app/main.py        API FastAPI: chấm bài, lớp/đáp án, lịch sử
+app/db.py          SQLite: đáp án theo lớp, kết quả chấm (cache 30 ngày)
 app/speaking.py    tách audio bằng ffmpeg rồi gọi Gemini (phát âm)
 app/grammar.py     chuẩn hoá ảnh (xoay theo EXIF, thu nhỏ) rồi gọi Gemini (khung lỗi)
 app/gemini.py      gọi Gemini với đầu ra JSON, tự thử lại khi gặp lỗi 429/503

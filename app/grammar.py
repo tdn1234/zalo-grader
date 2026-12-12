@@ -59,17 +59,19 @@ def _clean(result: GrammarResult) -> GrammarResult:
     return result
 
 
-def grade(data: bytes) -> tuple[bytes, GrammarResult]:
+def grade(data: bytes, answer: str = "") -> tuple[bytes, GrammarResult, dict]:
     image = prepare_image(data)
     if gemini.MOCK:
-        return image, _mock()
+        return image, _mock(), gemini.mock_usage({"IMAGE": 1100, "TEXT": 700})
 
     from google.genai import types
 
-    parts = [types.Part.from_bytes(data=image, mime_type="image/jpeg"),
-             "Hãy chấm bài làm trong ảnh này."]
-    result = gemini.generate_json(parts, GrammarResult, prompts.GRAMMAR_SYSTEM)
-    return image, _clean(result)
+    parts = [types.Part.from_bytes(data=image, mime_type="image/jpeg")]
+    if answer.strip():
+        parts.append(prompts.GRAMMAR_ANSWER.format(answer=answer.strip()))
+    parts.append("Hãy chấm bài làm trong ảnh này.")
+    result, usage = gemini.generate_json(parts, GrammarResult, prompts.GRAMMAR_SYSTEM)
+    return image, _clean(result), usage
 
 
 def to_data_url(jpeg: bytes) -> str:

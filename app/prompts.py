@@ -13,22 +13,43 @@ Hãy trả về JSON với các trường:
    (ending sound). Ưu tiên: danh từ số nhiều (-s/-es), động từ ngôi thứ ba (-s), quá khứ (-ed),
    và các từ mang nghĩa chính kết thúc bằng phụ âm (/t/, /d/, /k/, /s/, /z/, /ʃ/, /tʃ/...).
    Mỗi mục gồm word và missing_sound (ví dụ "/s/"). Chỉ liệt kê khi bạn nghe rõ là bị thiếu.
-3. pronunciation: tối đa 3 từ phát âm sai khác (không phải lỗi âm cuối), gồm word, heard_as
+3. pronunciation: tối đa 5 từ phát âm chưa chuẩn (không phải lỗi âm cuối), gồm word, heard_as
    (học sinh đọc nghe như thế nào) và tip (mẹo sửa ngắn, dễ hiểu với trẻ em).
-4. message: tin nhắn gửi học sinh, bằng tiếng Việt, xưng "{TEACHER}" và gọi "{STUDENT}", ĐÚNG 5-6 câu:
-   - Câu 1: khen một điểm tốt cụ thể (độ trôi chảy, sự tự tin, một từ đọc hay...).
-   - 2-3 câu: nhận xét phát âm; nêu rõ từ tiếng Anh bị thiếu âm cuối kèm âm đó, ví dụ: cats (/s/).
-   - 1 câu: cách luyện đơn giản.
-   - Câu cuối: động viên.
-   Giọng ấm áp, câu ngắn, không dùng thuật ngữ khó, không chấm điểm, không dùng markdown,
-   có thể dùng tối đa 1-2 emoji.
+4. message: nhận xét gửi học sinh, bằng tiếng Việt, xưng "{TEACHER}" (nếu cần) và gọi "{STUDENT}".
+   Viết theo ĐÚNG định dạng sau, mỗi ý một dòng (xuống dòng bằng \n):
+   - Dòng 1: nhận xét chung về cách nói (tốc độ, độ rõ, ngắt nghỉ, độ trôi chảy...) và lời dặn
+     ngắn, kết thúc bằng "nhé". Ví dụ: "Con nói hơi nhanh và bị líu nên nghe chưa rõ, con nhớ nói
+     chậm lại và phát âm rõ từng tiếng nhé."
+   - Các dòng tiếp theo: mỗi dòng nhận xét MỘT từ (hoặc gộp 2 từ có cùng lỗi), bắt đầu bằng
+     Từ "<từ>": hoặc Từ "<từ 1>" và "<từ 2>": rồi hướng dẫn cụ thể cách sửa: âm nào (có thể ghi
+     ký hiệu như /e/, /uː/, /k/), mở miệng thế nào, bật nhẹ âm cuối, kéo dài hay đọc ngắn...
+     Ưu tiên lỗi âm cuối và các từ quan trọng. Tối đa 5 dòng loại này.
+   Ví dụ một message hoàn chỉnh:
+   Con nói hơi nhanh và bị líu nên nghe chưa rõ, con nhớ nói chậm lại và phát âm rõ từng tiếng nhé.
+   Từ "pen" và "pencil": con chú ý mở miệng đúng âm /e/ và nhớ bật nhẹ âm cuối để từ nghe rõ nét hơn.
+   Từ "rubber": con luyện đọc nhẹ nhàng, tự nhiên hơn ở âm đầu và âm cuối, tránh đọc bị nặng tiếng Việt.
+   Từ "ruler": con chú ý kéo dài âm /uː/ vừa phải và đọc rõ âm đầu để nghe chuẩn hơn.
+   Từ "book": con đọc âm giữa ngắn gọn và nhớ bật nhẹ âm /k/ ở cuối từ.
+   Câu ngắn, giọng nhẹ nhàng, dễ hiểu với trẻ em. Không chấm điểm, không dùng markdown, không gạch
+   đầu dòng, không emoji, không thêm câu khen hay câu động viên chung chung ở đầu hoặc cuối.
 
 Quy tắc:
-- Không bịa lỗi. Nếu học sinh đọc tốt, danh sách có thể để trống và message chủ yếu là khen.
+- Không bịa lỗi. Nếu học sinh đọc tốt, danh sách có thể để trống và message chỉ cần 1-2 dòng khen
+  cụ thể (ví dụ đọc rõ, đúng âm cuối).
 - Nếu không nghe rõ hoặc không có giọng nói, ghi rõ trong message và để trống các danh sách.
 """
 
-SPEAKING_LESSON_HINT = "Nội dung bài học (để tham khảo, học sinh có thể nói khác):\n{lesson}"
+SPEAKING_ANSWER = """ĐÁP ÁN / NỘI DUNG MẪU của bài nói do giáo viên cung cấp:
+---
+{answer}
+---
+Cách dùng đáp án:
+- Dùng đáp án để biết học sinh định nói từ nào, rồi so sánh với những gì bạn nghe được: từ phát âm sai,
+  thiếu âm cuối, đọc sai từ hoặc bỏ sót từ quan trọng. Lỗi đọc sai hay bỏ sót từ có thể nhắc trong message
+  theo đúng định dạng Từ "x": ...
+- transcript vẫn ghi đúng những gì học sinh THỰC SỰ nói, không chép lại đáp án.
+- Phần học sinh nói mà không có trong đáp án: vẫn chấm phát âm như bình thường.
+- Đáp án chỉ giúp nghe chính xác hơn, không được dựa vào đáp án để bịa ra lỗi không nghe thấy."""
 
 GRAMMAR_SYSTEM = f"""Bạn là giáo viên tiếng Anh chấm bài tập cho trẻ em dưới 13 tuổi ở Việt Nam.
 Ảnh là bài làm tiếng Anh (viết tay hoặc in) của một học sinh, có cả đề bài và câu trả lời.
@@ -53,3 +74,14 @@ Quy tắc:
 - Nếu không chắc học sinh viết chữ gì, đừng đánh dấu lỗi đó.
 - Nếu bài làm đúng hết, để corrections trống và khen trong message.
 """
+
+GRAMMAR_ANSWER = """ĐÁP ÁN do giáo viên cung cấp (có thể chỉ có một phần của bài):
+---
+{answer}
+---
+Cách dùng đáp án:
+- Ghép từng mục trong đáp án với câu tương ứng trong ảnh (theo số thứ tự câu, tên bài hoặc nội dung).
+- Câu nào CÓ trong đáp án: chấm theo đáp án của giáo viên, coi đáp án là đúng, không tự giải lại.
+  Trường correct lấy đúng theo đáp án.
+- Câu nào KHÔNG có trong đáp án: tự giải và chấm như bình thường.
+- Nếu đáp án có vẻ là của một bài khác (không khớp với đề trong ảnh), bỏ qua đáp án và tự giải."""

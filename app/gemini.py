@@ -27,12 +27,37 @@ def _get_client():
         key = os.getenv("GEMINI_API_KEY", "").strip()
         if not key:
             raise GeminiError("Chưa cấu hình GEMINI_API_KEY trong file .env")
-        _client = genai.Client(api_key=key)
+        # SDK mới mặc định gọi API v1, nhưng alias kiểu "gemini-flash-latest" chỉ có trên v1beta.
+        api_version = os.getenv("GEMINI_API_VERSION", "v1beta")
+        _client = genai.Client(api_key=key, http_options={"api_version": api_version})
     return _client
 
 
-def generate_json(parts: list, schema: type[BaseModel], system: str) -> BaseModel:
-    """parts: danh sách types.Part / str. Trả về instance của schema."""
+def _usage(res) -> dict:
+    """Rút số token từ usage_metadata để hiển thị ở frontend."""
+    u = res.usage_metadata
+    if u is None:
+        return {}
+    by_mod = {str(getattr(d.modality, "value", d.modality)): d.token_count or 0
+              for d in (u.prompt_tokens_details or [])}
+    return {
+        "input": u.prompt_token_count or 0,
+        "output": u.candidates_token_count or 0,
+        "thinking": u.thoughts_token_count or 0,
+        "total": u.total_token_count or 0,
+        "input_by_modality": by_mod,
+        "model": MODEL,
+    }
+
+
+def mock_usage(input_by_modality: dict) -> dict:
+    inp = sum(input_by_modality.values())
+    return {"input": inp, "output": 250, "thinking": 400, "total": inp + 650,
+            "input_by_modality": input_by_modality, "model": "mock"}
+
+
+def generate_json(parts: list, schema: type[BaseModel], system: str) -> tuple[BaseModel, dict]:
+    """parts: danh sách types.Part / str. Trả về (instance của schema, usage token)."""
     from google.genai import errors, types
 
     config = types.GenerateContentConfig(
@@ -44,11 +69,13 @@ def generate_json(parts: list, schema: type[BaseModel], system: str) -> BaseMode
     for attempt in range(MAX_RETRIES):
         try:
             res = _get_client().models.generate_content(model=MODEL, contents=parts, config=config)
+            usage = _usage(res)
+            log.info("Token: %s", usage)
             if isinstance(res.parsed, schema):
-                return res.parsed
+                return res.parsed, usage
             if not res.text:
                 raise GeminiError("Gemini không trả về nội dung (có thể bị bộ lọc an toàn chặn).")
-            return schema.model_validate_json(res.text)
+            return schema.model_validate_json(res.text), usage
         except errors.APIError as e:
             retryable = e.code in (429, 500, 502, 503, 504)
             if retryable and attempt < MAX_RETRIES - 1:

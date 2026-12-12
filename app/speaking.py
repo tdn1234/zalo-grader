@@ -46,16 +46,16 @@ def extract_audio(data: bytes, filename: str) -> bytes:
         return dst.read_bytes()
 
 
-def grade(data: bytes, filename: str, lesson: str = "") -> SpeakingResult:
+def grade(data: bytes, filename: str, answer: str = "") -> tuple[SpeakingResult, dict]:
     audio = extract_audio(data, filename)
     if gemini.MOCK:
-        return _mock()
+        return _mock(), gemini.mock_usage({"AUDIO": 320, "TEXT": 900})
 
     from google.genai import types
 
     parts = [types.Part.from_bytes(data=audio, mime_type="audio/ogg")]
-    if lesson.strip():
-        parts.append(prompts.SPEAKING_LESSON_HINT.format(lesson=lesson.strip()))
+    if answer.strip():
+        parts.append(prompts.SPEAKING_ANSWER.format(answer=answer.strip()))
     parts.append("Hãy nghe và nhận xét bài nói này.")
     return gemini.generate_json(parts, SpeakingResult, prompts.SPEAKING_SYSTEM)
 
@@ -66,9 +66,8 @@ def _mock() -> SpeakingResult:
         ending_sounds=[EndingSound(word="cats", missing_sound="/s/"),
                        EndingSound(word="friends", missing_sound="/z/")],
         pronunciation=[PronunciationIssue(word="every", heard_as="e-vơ-ri", tip="Đọc gọn 2 âm: EV-ry")],
-        message=("Con nói rất tự tin và rõ ràng, cô rất thích! 😊 Con đọc từ \"name\" và \"play\" rất chuẩn. "
-                 "Con nhớ đọc rõ âm cuối ở từ cats (/s/) và friends (/z/) nhé. "
-                 "Từ \"every\" con đọc gọn thành EV-ry là hay hơn. "
-                 "Con thử đọc chậm từng từ và kéo dài âm cuối trước, rồi đọc nhanh dần nhé. "
-                 "Cố lên con, lần sau chắc chắn con sẽ làm tốt hơn nữa!"),
+        message=("Con nói khá trôi chảy nhưng còn hơi nhanh, con nhớ nói chậm lại một chút nhé.\n"
+                 "Từ \"cats\": con nhớ bật nhẹ âm /s/ ở cuối từ để nghe ra là nhiều con mèo.\n"
+                 "Từ \"friends\": con chú ý đọc rõ âm cuối /z/, rung nhẹ như tiếng ong.\n"
+                 "Từ \"every\": con đọc gọn thành 2 âm EV-ry, không kéo dài ở giữa."),
     )

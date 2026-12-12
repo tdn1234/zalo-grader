@@ -16,8 +16,27 @@
   .drop.over { border-color:#2e6bd6; background:#eef4ff; }
   .drop strong { display:block; font-size:16px; margin-bottom:4px; }
   .drop small { color:var(--muted); }
-  details.lesson { margin:12px 0 0; }
-  details.lesson textarea { width:100%; min-height:70px; margin-top:6px; }
+  .classbar { display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-top:12px; }
+  select { font:inherit; font-size:14px; border:1px solid var(--line); border-radius:8px; padding:6px 8px; background:#fff; }
+  .panel { background:#fff; border:1px solid var(--line); border-radius:12px; padding:14px; margin-top:10px; }
+  .ans-grid { display:grid; grid-template-columns:1fr 1fr; gap:12px; }
+  @media (max-width:800px){ .ans-grid { grid-template-columns:1fr; } }
+  .ans-grid label { font-size:13px; color:var(--muted); display:flex; flex-direction:column; gap:4px; }
+  .ans-grid textarea { min-height:140px; resize:vertical; color:#1d2939; }
+  .spacer { margin-left:auto; }
+  details.history { margin-top:14px; }
+  details.history > summary { cursor:pointer; font-weight:600; }
+  .htable { width:100%; border-collapse:collapse; font-size:13px; margin-top:8px; }
+  .htable th, .htable td { text-align:left; padding:6px 8px; border-bottom:1px solid var(--line); vertical-align:top; }
+  .htable td.sum { color:var(--muted); max-width:380px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .htable tr:hover td { background:#f8fafc; }
+  .card-head { flex-wrap:wrap; }
+  .card-head input.student { width:190px; padding:4px 8px; font-size:14px; }
+  .card-head select { padding:4px 6px; }
+  .meta { font-size:12px; color:var(--muted); margin:-4px 0 8px; }
+  .meta .cached { color:var(--ok); font-weight:600; }
+  details.used-ans { font-size:13px; color:var(--muted); margin-top:8px; }
+  details.used-ans pre { white-space:pre-wrap; font:inherit; background:#f8fafc; border:1px solid var(--line); border-radius:8px; padding:8px; margin:4px 0 0; }
   textarea, input[type=text] { font:inherit; border:1px solid var(--line); border-radius:8px; padding:8px 10px; }
   .toolbar { display:flex; gap:8px; align-items:center; margin:16px 0 8px; color:var(--muted); font-size:13px; }
   .toolbar button { margin-left:auto; }
@@ -46,6 +65,8 @@
   .toast { position:fixed; bottom:20px; left:50%; transform:translateX(-50%); background:#1d2939; color:#fff; padding:8px 16px; border-radius:8px; opacity:0; transition:.2s; pointer-events:none; }
   .toast.show { opacity:1; }
   audio { height:32px; }
+  .usage { margin:10px 0 0; font-size:12px; color:var(--muted); font-variant-numeric:tabular-nums; }
+  #tokens { margin-left:12px; }
 </style>
 </head>
 <body>
@@ -59,13 +80,40 @@
     <small>Video, audio → chấm phát âm · Ảnh → chấm ngữ pháp · Mỗi file là một bài, có thể chọn nhiều file cùng lúc</small>
     <input type="file" id="picker" multiple accept="video/*,audio/*,image/*" hidden>
   </label>
-  <details class="lesson">
-    <summary class="muted">Nội dung bài nói (không bắt buộc, giúp chấm phát âm chính xác hơn)</summary>
-    <textarea id="lesson" placeholder="Dán đoạn hội thoại / câu mẫu của bài hôm nay..."></textarea>
+  <div class="classbar">
+    <label>Lớp: <select id="clsSel"></select></label>
+    <button id="ansToggle">✎ Sửa đáp án</button>
+    <span class="muted" id="ansInfo"></span>
+  </div>
+  <div class="panel" id="ansPanel" hidden>
+    <div class="ans-grid">
+      <label>Đáp án video (đoạn văn, câu mẫu học sinh cần nói)
+        <textarea id="ansSpeaking" placeholder="Ví dụ:&#10;This is my pen. This is my pencil.&#10;I have a ruler and a rubber."></textarea></label>
+      <label>Đáp án ngữ pháp (có thể chỉ ghi một phần, câu nào không có thì Gemini tự giải)
+        <textarea id="ansGrammar" placeholder="Ví dụ:&#10;Bài 1: 1. goes  2. an  3. didn't go&#10;Bài 2: 1. B  2. C"></textarea></label>
+    </div>
+    <div class="row">
+      <button class="primary" id="ansSave">Lưu đáp án</button>
+      <span class="muted" id="ansUpdated"></span>
+      <span class="spacer"></span>
+      <button id="clsAdd">+ Thêm lớp</button><button id="clsRename">Đổi tên lớp</button><button id="clsDel">Xoá lớp</button>
+    </div>
+  </div>
+
+  <details class="history" id="history">
+    <summary>Lịch sử chấm <span class="muted" id="hInfo"></span></summary>
+    <div class="row">
+      <select id="hKind"><option value="">Tất cả loại bài</option><option value="speaking">Phát âm</option><option value="grammar">Ngữ pháp</option></select>
+      <select id="hClass"></select>
+      <input type="text" id="hQ" placeholder="Tìm tên học sinh / tên file">
+      <button id="hReload">Tải lại</button>
+    </div>
+    <table class="htable"><thead><tr><th>Ngày chấm</th><th>Loại</th><th>Lớp</th><th>Học sinh / file</th><th>Tóm tắt</th><th></th></tr></thead>
+      <tbody id="hBody"></tbody></table>
   </details>
 
   <div class="toolbar">
-    <span id="counter"></span>
+    <span id="counter"></span><span id="tokens"></span>
     <button id="clear">Xoá tất cả</button>
   </div>
   <div class="cards" id="cards"></div>
@@ -74,29 +122,152 @@
 
 <script>
 const $ = (s, el=document) => el.querySelector(s);
+const $$ = (s, el=document) => [...el.querySelectorAll(s)];
 const CONCURRENCY = 2;
 const queue = [];
 let running = 0, total = 0, done = 0;
+let sessionTokens = { input: 0, output: 0, thinking: 0, total: 0 };
+let classes = [];
+let ansDirty = false;
+const LS = {
+  get(k, d) { try { return localStorage.getItem(k) ?? d; } catch { return d; } },
+  set(k, v) { try { localStorage.setItem(k, v); } catch {} },
+};
+let lastClass = LS.get('lastClass', '');
+
+// ---------- tiện ích ----------
+async function api(url, opts = {}) {
+  const res = await fetch(url, opts);
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.detail || `Lỗi ${res.status}`);
+  return data;
+}
+const sendJson = (method, body) => ({ method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+function toast(t) { const el = $('#toast'); el.textContent = t; el.classList.add('show'); setTimeout(() => el.classList.remove('show'), 1800); }
+function updateCounter() { $('#counter').textContent = total ? `Đã chấm ${done}/${total}` : ''; }
+const fmt = n => Number(n || 0).toLocaleString('vi-VN');
+const fmtDate = iso => iso ? new Date(iso).toLocaleString('vi-VN', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '';
+function esc(s) { return String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
+function debounce(fn, ms) { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; }
+function updateTokens() {
+  const t = sessionTokens;
+  $('#tokens').textContent = t.total ? `· Token phiên này: ${fmt(t.total)} (vào ${fmt(t.input)}, ra ${fmt(t.output)}, suy nghĩ ${fmt(t.thinking)})` : '';
+}
+// Dòng token dưới mỗi card; chỉ cộng vào tổng phiên khi thật sự gọi Gemini (không phải lấy từ bộ nhớ)
+function usageLine(u, addToSession) {
+  const el = document.createElement('p');
+  el.className = 'usage';
+  if (!u || !u.total) { el.textContent = 'Token: không có dữ liệu'; return el; }
+  const mods = Object.entries(u.input_by_modality || {}).map(([k, v]) => `${k.toLowerCase()} ${fmt(v)}`).join(', ');
+  el.textContent = `${addToSession ? '' : 'Lần chấm gốc dùng '}Token: ${fmt(u.total)} · vào ${fmt(u.input)}${mods ? ` (${mods})` : ''} · ra ${fmt(u.output)} · suy nghĩ ${fmt(u.thinking)}`;
+  el.title = `Model: ${u.model}`;
+  if (addToSession) {
+    for (const k of ['input', 'output', 'thinking', 'total']) sessionTokens[k] += u[k] || 0;
+    updateTokens();
+  }
+  return el;
+}
 
 // ---------- khởi tạo ----------
 fetch('/api/health').then(r => r.json()).then(h => {
   $('#status').textContent = `Model: ${h.model}${h.mock ? ' · CHẾ ĐỘ GIẢ LẬP' : ''}`;
+  $('#hInfo').textContent = `(tự xoá sau ${h.retention_days} ngày)`;
 }).catch(() => $('#status').textContent = 'Không kết nối được server');
-
-const lessonEl = $('#lesson');
-try { lessonEl.value = localStorage.getItem('lesson') || ''; } catch {}
-lessonEl.addEventListener('input', () => { try { localStorage.setItem('lesson', lessonEl.value); } catch {} });
 
 const drop = $('#drop');
 $('#picker').addEventListener('change', e => { addFiles(e.target.files); e.target.value = ''; });
 ['dragenter','dragover'].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.add('over'); }));
 ['dragleave','drop'].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.remove('over'); }));
 drop.addEventListener('drop', e => addFiles(e.dataTransfer.files));
-$('#clear').addEventListener('click', () => { $('#cards').innerHTML = ''; total = done = 0; updateCounter(); });
+$('#clear').addEventListener('click', () => {
+  $('#cards').innerHTML = ''; total = done = 0;
+  sessionTokens = { input: 0, output: 0, thinking: 0, total: 0 };
+  updateCounter(); updateTokens();
+});
 
-function toast(t) { const el = $('#toast'); el.textContent = t; el.classList.add('show'); setTimeout(() => el.classList.remove('show'), 1600); }
-function updateCounter() { $('#counter').textContent = total ? `Đã chấm ${done}/${total}` : ''; }
-function esc(s) { return String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
+// ---------- lớp + đáp án ----------
+const curClass = () => classes.find(c => String(c.id) === String(lastClass));
+const classById = id => classes.find(c => String(c.id) === String(id));
+function classOptions(selected) {
+  return '<option value="">— Không chọn lớp —</option>' +
+    classes.map(c => `<option value="${c.id}" ${String(c.id) === String(selected) ? 'selected' : ''}>${esc(c.name)}</option>`).join('');
+}
+
+async function loadClasses() {
+  try { classes = await api('/api/classes'); }
+  catch (e) { toast('Không tải được danh sách lớp: ' + e.message); return; }
+  if (lastClass && !curClass()) setLastClass('');
+  $('#clsSel').innerHTML = classOptions(lastClass);
+  const h = $('#hClass'), hv = h.value;
+  h.innerHTML = '<option value="">Tất cả lớp</option>' + classes.map(c => `<option>${esc(c.name)}</option>`).join('');
+  h.value = hv;
+  $$('select.card-cls').forEach(s => { const v = s.value; s.innerHTML = classOptions(v); });
+  fillAnswerPanel();
+}
+
+function setLastClass(v) {
+  lastClass = String(v || '');
+  LS.set('lastClass', lastClass);
+  $('#clsSel').value = lastClass;
+  fillAnswerPanel();
+}
+
+function fillAnswerPanel() {
+  const c = curClass();
+  $('#ansSpeaking').value = c ? c.speaking_answer : '';
+  $('#ansGrammar').value = c ? c.grammar_answer : '';
+  ansDirty = false;
+  for (const id of ['#ansSpeaking', '#ansGrammar', '#ansSave', '#clsRename', '#clsDel']) $(id).disabled = !c;
+  $('#ansUpdated').textContent = c ? `Cập nhật lần cuối: ${fmtDate(c.updated_at)}` : 'Chọn một lớp để nhập đáp án.';
+  $('#ansInfo').textContent = c
+    ? `Đáp án: video ${c.speaking_answer.trim() ? '✓ có' : '— chưa có'} · ngữ pháp ${c.grammar_answer.trim() ? '✓ có' : '— chưa có'}`
+    : 'Không chọn lớp: Gemini tự chấm, không dùng đáp án';
+}
+
+function confirmDiscard() {
+  return !ansDirty || confirm('Đáp án đang sửa chưa được lưu. Bỏ các thay đổi này?');
+}
+
+$('#clsSel').onchange = e => {
+  if (!confirmDiscard()) { e.target.value = lastClass; return; }
+  setLastClass(e.target.value);
+};
+$('#ansToggle').onclick = () => { $('#ansPanel').hidden = !$('#ansPanel').hidden; };
+$('#ansSpeaking').oninput = $('#ansGrammar').oninput = () => { ansDirty = true; };
+$('#ansSave').onclick = async () => {
+  const c = curClass(); if (!c) return;
+  try {
+    const upd = await api(`/api/classes/${c.id}`, sendJson('PUT', { speaking_answer: $('#ansSpeaking').value, grammar_answer: $('#ansGrammar').value }));
+    Object.assign(c, upd);
+    fillAnswerPanel();
+    toast(`Đã lưu đáp án lớp ${c.name}`);
+  } catch (e) { toast(e.message); }
+};
+$('#clsAdd').onclick = async () => {
+  if (!confirmDiscard()) return;
+  const name = prompt('Tên lớp mới (ví dụ k8.1):');
+  if (!name || !name.trim()) return;
+  try {
+    const c = await api('/api/classes', sendJson('POST', { name }));
+    lastClass = String(c.id);
+    await loadClasses(); setLastClass(c.id);
+    $('#ansPanel').hidden = false;
+    toast(`Đã thêm lớp ${c.name}`);
+  } catch (e) { toast(e.message); }
+};
+$('#clsRename').onclick = async () => {
+  const c = curClass(); if (!c) return;
+  const name = prompt('Tên mới cho lớp ' + c.name + ':', c.name);
+  if (!name || !name.trim() || name.trim() === c.name) return;
+  try { await api(`/api/classes/${c.id}`, sendJson('PUT', { name })); ansDirty = false; await loadClasses(); toast('Đã đổi tên lớp'); }
+  catch (e) { toast(e.message); }
+};
+$('#clsDel').onclick = async () => {
+  const c = curClass(); if (!c) return;
+  if (!confirm(`Xoá lớp ${c.name} và đáp án của lớp này? Lịch sử chấm cũ vẫn được giữ.`)) return;
+  try { await api(`/api/classes/${c.id}`, { method: 'DELETE' }); setLastClass(''); await loadClasses(); toast('Đã xoá lớp'); }
+  catch (e) { toast(e.message); }
+};
 
 // ---------- hàng đợi ----------
 function addFiles(list) {
@@ -104,11 +275,16 @@ function addFiles(list) {
     const kind = file.type.startsWith('image/') || /\.(heic|heif)$/i.test(file.name) ? 'grammar'
                : (file.type.startsWith('video/') || file.type.startsWith('audio/')) ? 'speaking' : null;
     if (!kind) { toast(`Bỏ qua ${file.name}: không phải video/ảnh`); continue; }
-    const card = createCard(file, kind);
+    const card = createCard({ file, kind, name: file.name, classId: lastClass });
     $('#cards').prepend(card);
-    total++; queue.push({ file, kind, card });
+    enqueue(card, false);
   }
-  updateCounter(); pump();
+}
+
+function enqueue(card, force) {
+  total++; updateCounter();
+  queue.push({ card, force });
+  pump();
 }
 
 function pump() {
@@ -118,18 +294,20 @@ function pump() {
   }
 }
 
-async function grade({ file, kind, card }) {
+async function grade({ card, force }) {
   const body = $('.body', card);
   body.innerHTML = '<div class="spinner">Đang chấm…</div>';
+  $('.meta', card).innerHTML = '';
   $('.retry', card).disabled = true;
   const fd = new FormData();
-  fd.append('file', file);
-  if (kind === 'speaking') fd.append('lesson', lessonEl.value);
+  fd.append('file', card._file);
+  fd.append('class_id', $('.card-cls', card).value);
+  fd.append('student', $('.student', card).value);
+  fd.append('force', force ? '1' : '0');
   try {
-    const res = await fetch(`/api/${kind}`, { method: 'POST', body: fd });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(data.detail || `Lỗi ${res.status}`);
-    kind === 'speaking' ? renderSpeaking(card, file, data) : renderGrammar(card, file, data);
+    const data = await api(`/api/${card._kind}`, { method: 'POST', body: fd });
+    showResult(card, data);
+    if ($('#history').open) loadHistory();
   } catch (e) {
     body.innerHTML = `<div class="error">${esc(e.message)}</div>`;
   } finally {
@@ -137,25 +315,68 @@ async function grade({ file, kind, card }) {
   }
 }
 
-function createCard(file, kind) {
+function createCard({ file, kind, name, classId = '', className = '', student = '' }) {
   const card = document.createElement('div');
   card.className = 'card';
+  card._file = file; card._kind = kind; card._resultId = null;
+  const clsCtl = file
+    ? `<select class="card-cls" title="Lớp (đổi lớp sẽ chấm lại theo đáp án của lớp mới)">${classOptions(classId)}</select>`
+    : `<select class="card-cls" disabled><option>${esc(className || 'Không chọn lớp')}</option></select>`;
   card.innerHTML = `
     <div class="card-head">
       <span class="tag">${kind === 'speaking' ? 'Phát âm' : 'Ngữ pháp'}</span>
-      <span class="name" title="${esc(file.name)}">${esc(file.name)}</span>
-      <div class="actions"><button class="retry">Chấm lại</button><button class="remove">✕</button></div>
+      <span class="name" title="${esc(name)}">${esc(name)}</span>
+      ${clsCtl}
+      <input type="text" class="student" placeholder="Tên học sinh (tuỳ chọn)" value="${esc(student)}">
+      <div class="actions"><button class="retry" title="Gọi Gemini chấm mới, bỏ qua kết quả đã lưu" ${file ? '' : 'hidden'}>Chấm lại</button><button class="remove" title="Đóng card (không xoá lịch sử)">✕</button></div>
     </div>
+    <div class="meta"></div>
     <div class="body"><div class="spinner">Đang chờ…</div></div>`;
-  $('.retry', card).onclick = () => { total++; updateCounter(); queue.push({ file, kind, card }); pump(); };
+  $('.retry', card).onclick = () => enqueue(card, true);
   $('.remove', card).onclick = () => card.remove();
+  $('.card-cls', card).onchange = e => {
+    if (confirmDiscard()) setLastClass(e.target.value);   // file sau dùng lại lựa chọn này
+    enqueue(card, false);
+  };
+  $('.student', card).onchange = e => {
+    if (card._resultId) api(`/api/results/${card._resultId}`, sendJson('PUT', { student: e.target.value })).catch(err => toast(err.message));
+  };
   return card;
 }
 
-function messageBlock(text) {
+function showResult(card, d) {
+  card._resultId = d.id;
+  if (d.student && !$('.student', card).value) $('.student', card).value = d.student;
+  const ans = d.answer ? `theo đáp án lớp <b>${esc(d.class_name)}</b>` : (d.class_name ? `lớp ${esc(d.class_name)}, chưa có đáp án → Gemini tự chấm` : 'không dùng đáp án');
+  $('.meta', card).innerHTML = !card._file
+    ? `Từ lịch sử · chấm lúc ${fmtDate(d.created_at)} · ${ans}`
+    : d.cached
+    ? `<span class="cached">Đã chấm lúc ${fmtDate(d.created_at)}, lấy từ bộ nhớ (không tốn token)</span> · ${ans}`
+    : `Chấm lúc ${fmtDate(d.created_at)} · ${ans}`;
+  d.kind === 'speaking' ? renderSpeaking(card, d) : renderGrammar(card, d);
+  const body = $('.body', card);
+  if (d.answer) {
+    const det = document.createElement('details');
+    det.className = 'used-ans';
+    det.innerHTML = `<summary>Đáp án đã dùng khi chấm</summary><pre>${esc(d.answer)}</pre>`;
+    body.append(det);
+  }
+  body.append(usageLine(d.usage, !d.cached));
+}
+
+// Lưu bản sửa của giáo viên (nhận xét, lỗi bỏ chọn, đáp án sửa) để lần sau mở lại vẫn thấy
+function editSaver(card) {
+  return debounce(edits => {
+    if (!card._resultId) return;
+    api(`/api/results/${card._resultId}`, sendJson('PUT', { edits })).catch(e => toast('Không lưu được bản sửa: ' + e.message));
+  }, 600);
+}
+
+function messageBlock(text, onInput) {
   const wrap = document.createElement('div');
   wrap.innerHTML = `<textarea class="msg">${esc(text)}</textarea>
     <div class="row"><button class="primary copy-msg">Copy nhận xét</button></div>`;
+  $('.msg', wrap).oninput = e => onInput(e.target.value);
   $('.copy-msg', wrap).onclick = async () => {
     await navigator.clipboard.writeText($('.msg', wrap).value).then(() => toast('Đã copy nhận xét'), () => { $('.msg', wrap).select(); toast('Nhấn Ctrl+C để copy'); });
   };
@@ -163,19 +384,21 @@ function messageBlock(text) {
 }
 
 // ---------- phát âm ----------
-function renderSpeaking(card, file, d) {
+function renderSpeaking(card, d) {
   const body = $('.body', card);
   const endings = d.ending_sounds.map(e => `<li><b>${esc(e.word)}</b> thiếu âm cuối ${esc(e.missing_sound)}</li>`).join('');
   const prons = d.pronunciation.map(p => `<li><b>${esc(p.word)}</b> → nghe như “${esc(p.heard_as)}”. ${esc(p.tip)}</li>`).join('');
+  const audio = card._file ? `<div class="row" style="margin-top:0"><audio controls src="${URL.createObjectURL(card._file)}"></audio></div>` : '';
   body.innerHTML = `
-    <div class="row" style="margin-top:0"><audio controls src="${URL.createObjectURL(file)}"></audio></div>
+    ${audio}
     <p class="muted" style="margin:8px 0 4px">Gemini nghe được: “${esc(d.transcript)}”</p>
     ${(endings || prons) ? `<ul class="issues">${endings}${prons}</ul>` : '<p class="muted">Không phát hiện lỗi đáng kể.</p>'}`;
-  body.append(messageBlock(d.message));
+  const save = editSaver(card);
+  body.append(messageBlock(d.edits?.message ?? d.message, message => save({ message })));
 }
 
 // ---------- ngữ pháp ----------
-function renderGrammar(card, file, d) {
+function renderGrammar(card, d) {
   const body = $('.body', card);
   body.innerHTML = `
     <div class="grid2">
@@ -189,19 +412,24 @@ function renderGrammar(card, file, d) {
         <p class="muted">Bỏ chọn lỗi Gemini đánh dấu nhầm, sửa đáp án trong ô đỏ, ảnh sẽ vẽ lại ngay.</p>
       </div>
     </div>`;
-  body.append(messageBlock(d.message));
+
+  const ed = d.edits || {};
+  const state = d.corrections.map((c, i) => ({ ...c, on: true, ...(ed.corrections?.[i] || {}) }));
+  let message = ed.message ?? d.message;
+  const save = editSaver(card);
+  const saveAll = () => save({ message, corrections: state.map(c => ({ on: c.on, correct: c.correct })) });
+  body.append(messageBlock(message, v => { message = v; saveAll(); }));
 
   const canvas = $('canvas', body);
   const list = $('.corr-list', body);
-  const state = d.corrections.map(c => ({ ...c, on: true }));
   state.forEach((c, i) => {
     const row = document.createElement('div');
     row.className = 'corr';
-    row.innerHTML = `<input type="checkbox" checked>
+    row.innerHTML = `<input type="checkbox" ${c.on ? 'checked' : ''}>
       <div><span class="wrong">${esc(c.wrong)}</span> → <input type="text" value="${esc(c.correct)}"></div>
       <div class="reason">${esc(c.reason)}</div>`;
-    $('input[type=checkbox]', row).onchange = e => { state[i].on = e.target.checked; draw(); };
-    $('input[type=text]', row).oninput = e => { state[i].correct = e.target.value; draw(); };
+    $('input[type=checkbox]', row).onchange = e => { state[i].on = e.target.checked; draw(); saveAll(); };
+    $('input[type=text]', row).oninput = e => { state[i].correct = e.target.value; draw(); saveAll(); };
     list.append(row);
   });
 
@@ -245,10 +473,52 @@ function renderGrammar(card, file, d) {
   }, 'image/png');
   $('.dl-img', body).onclick = () => {
     const a = document.createElement('a');
-    a.download = file.name.replace(/\.[^.]+$/, '') + '_da_sua.jpg';
+    a.download = (d.filename || 'bai').replace(/\.[^.]+$/, '') + '_da_sua.jpg';
     a.href = canvas.toDataURL('image/jpeg', 0.92); a.click();
   };
 }
+
+// ---------- lịch sử ----------
+async function loadHistory() {
+  const p = new URLSearchParams({ kind: $('#hKind').value, class_name: $('#hClass').value, q: $('#hQ').value });
+  let rows;
+  try { rows = await api('/api/history?' + p); }
+  catch (e) { $('#hBody').innerHTML = `<tr><td colspan="6" class="error">${esc(e.message)}</td></tr>`; return; }
+  if (!rows.length) { $('#hBody').innerHTML = '<tr><td colspan="6" class="muted">Chưa có bài nào.</td></tr>'; return; }
+  $('#hBody').innerHTML = rows.map(r => `
+    <tr data-id="${r.id}">
+      <td>${fmtDate(r.created_at)}</td>
+      <td><span class="tag">${r.kind === 'speaking' ? 'Phát âm' : 'Ngữ pháp'}</span></td>
+      <td>${esc(r.class_name || '—')}${r.has_answer ? ' ✓' : ''}</td>
+      <td>${r.student ? `<b>${esc(r.student)}</b><br>` : ''}<span class="muted">${esc(r.filename)}</span></td>
+      <td class="sum" title="${esc(r.summary)}">${esc(r.summary)}</td>
+      <td style="white-space:nowrap"><button class="h-open">Mở</button> <button class="h-del" title="Xoá khỏi lịch sử">✕</button></td>
+    </tr>`).join('');
+  $$('.h-open', $('#hBody')).forEach(b => b.onclick = () => openResult(b.closest('tr').dataset.id));
+  $$('.h-del', $('#hBody')).forEach(b => b.onclick = async () => {
+    if (!confirm('Xoá kết quả này khỏi lịch sử?')) return;
+    try { await api('/api/results/' + b.closest('tr').dataset.id, { method: 'DELETE' }); loadHistory(); }
+    catch (e) { toast(e.message); }
+  });
+}
+
+async function openResult(id) {
+  const open = $$('.card').find(c => String(c._resultId) === String(id) && !c._file);
+  if (open) { open.scrollIntoView({ behavior: 'smooth', block: 'center' }); return; }
+  try {
+    const d = await api('/api/results/' + id);
+    const card = createCard({ file: null, kind: d.kind, name: d.filename, className: d.class_name, student: d.student });
+    $('#cards').prepend(card);
+    showResult(card, d);
+    card.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  } catch (e) { toast(e.message); }
+}
+
+$('#history').addEventListener('toggle', e => { if (e.target.open) loadHistory(); });
+$('#hKind').onchange = $('#hClass').onchange = $('#hReload').onclick = loadHistory;
+$('#hQ').oninput = debounce(loadHistory, 300);
+
+loadClasses();
 </script>
 </body>
 </html>
