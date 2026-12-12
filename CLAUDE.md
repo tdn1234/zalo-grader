@@ -35,13 +35,24 @@ Ngôn ngữ giao tiếp với người dùng: **tiếng Việt**.
    - Key cache: `kind + sha256(file gốc) + sha256(đáp án)`. Lớp khác nhưng cùng đáp án thì dùng chung cache. Sửa đáp án thì chấm lại. Nút "Chấm lại" gửi `force=1`.
    - Mỗi kết quả lưu kèm bản sao đáp án lúc chấm, tên học sinh (tuỳ chọn), tên lớp, bản sửa của giáo viên (`edits`: nhận xét, lỗi bỏ chọn, đáp án đỏ đã sửa). Bài ngữ pháp lưu thêm ảnh JPEG đã chuẩn hoá. **Video không được lưu.**
    - Mục "Lịch sử chấm": lọc theo loại bài, lớp, tìm theo tên học sinh hoặc tên file; mở lại card; xoá.
+5. **Thư mục theo dõi** (`app/watcher.py`): Zalo và Docker chạy cùng một máy. Host `${WATCH_DIR:-./bai-nop}` mount vào `/srv/inbox` (`INBOX_DIR`).
+   - **Chỉ quét khi giáo viên bấm "Bắt đầu quét"** (`/api/inbox/start`), dừng bằng "Dừng quét" (`/api/inbox/stop`) hoặc tự dừng sau `WATCH_IDLE_MINUTES` (30) phút không có file mới. Mở app luôn ở trạng thái dừng (không lưu trạng thái). Stop: bài đang chấm dở chấm cho xong, bài đang chờ để lần Start sau.
+   - Khi quét: định kỳ `WATCH_INTERVAL` (5s), **không** dùng sự kiện file (không ổn định trên Docker Desktop Windows/Mac). File chỉ được chấm khi kích thước và mtime không đổi qua 2 lần quét; bỏ qua `.crdownload/.part/.tmp`, file ẩn, thư mục `da-cham/`.
+   - Thư mục con cấp 1 = tên lớp (không phân biệt hoa thường). Không trùng lớp nào hoặc file ở gốc: chấm không đáp án, card hiện cảnh báo. Không tự tạo lớp.
+   - Tên học sinh lấy từ tên file, bỏ qua tên tự sinh (`IMG_`, `VID_`, dãy số, mã băm...).
+   - Chấm xong chuyển vào `<lớp>/da-cham/` (trùng tên thì thêm `_2`). File lỗi để nguyên. GeminiError `retryable` (429/5xx): thử lại sau 5 phút, tối đa 3 lần.
+   - File cũ hơn `WATCH_MAX_AGE_DAYS` (3) ngày: trạng thái `old`, chờ giáo viên chọn Chấm/Bỏ qua.
+   - Bảng `inbox` (pending, grading, graded, error, old, skipped, done). Endpoint retry/skip chỉ đổi trạng thái, vòng quét tự nhặt bài ở lần kế tiếp (endpoint sync chạy trong threadpool, không được `create_task`). Start/stop là `async def` để tạo/huỷ task vòng quét.
+   - Frontend chỉ hỏi `/api/inbox` mỗi 5s khi đang quét hoặc còn bài đang chấm; card có nút "✓ Xong"; video nghe lại qua `/api/inbox/{id}/file`.
 
 ## Kiến trúc
 
 ```
-app/main.py        FastAPI; semaphore MAX_CONCURRENCY (mặc định 2); API lớp/đáp án, lịch sử; vòng dọn dữ liệu; phục vụ static
-app/db.py          SQLite (data/grader.db, đổi bằng DATA_DIR): classes, results; cache, history, purge_expired()
-app/gemini.py      generate_json(): structured output (pydantic schema), retry 429/5xx, MOCK_GEMINI
+app/main.py        FastAPI; API chấm bài, lớp/đáp án, lịch sử, /api/inbox; vòng dọn dữ liệu + vòng quét thư mục; phục vụ static
+app/db.py          SQLite (data/grader.db, đổi bằng DATA_DIR): classes, results, inbox; cache, history, purge_expired()
+app/service.py     grade(): cache + semaphore MAX_CONCURRENCY dùng chung cho upload và thư mục theo dõi
+app/watcher.py     thư mục theo dõi: start()/stop(), scan_once(), process(), run_loop() (tự dừng khi rảnh)
+app/gemini.py      generate_json(): structured output (pydantic schema), retry 429/5xx, MOCK_GEMINI; GeminiError.code/.retryable
 app/speaking.py    extract_audio() + grade() + SpeakingResult
 app/grammar.py     prepare_image() + _clean() kẹp toạ độ box + GrammarResult; hỗ trợ HEIC
 app/prompts.py     TẤT CẢ prompt và cách xưng hô (sửa ở đây để đổi giọng văn)
@@ -102,5 +113,6 @@ docker build -t zalo-grader-test . && docker run --rm -v "$PWD":/repo -w /repo z
 
 - Gói Gemini miễn phí dùng dữ liệu gửi lên để cải thiện sản phẩm, trong đó có giọng nói của trẻ em. Đã ghi lưu ý trong README.
 - `navigator.clipboard.write` (copy ảnh) chỉ chạy trên `localhost` hoặc HTTPS.
+- Thư mục theo dõi (`bai-nop/`, đã gitignore) cũng chứa bài của học sinh. Container chạy bằng root nên trên Linux file trong `da-cham/` thuộc root.
 - Thư mục `data/` (volume Docker `./data:/srv/data`, đã gitignore) chứa tên, ảnh bài làm và nhận xét của học sinh. Chỉ nằm trên máy giáo viên.
 - Phần giao diện và prompt đều dùng tiếng Việt. Giữ nguyên tiếng Việt khi sửa.

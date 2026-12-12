@@ -16,7 +16,14 @@ _client = None
 
 
 class GeminiError(Exception):
-    pass
+    def __init__(self, message: str, code: int | None = None):
+        super().__init__(message)
+        self.code = code  # mã HTTP từ Gemini (429, 5xx...) nếu có
+
+    @property
+    def retryable(self) -> bool:
+        """Lỗi tạm thời (hết lượt, server bận): đợi một lúc chấm lại sẽ được."""
+        return self.code in (429, 500, 502, 503, 504)
 
 
 def _get_client():
@@ -84,6 +91,6 @@ def generate_json(parts: list, schema: type[BaseModel], system: str) -> tuple[Ba
                 time.sleep(wait)
                 continue
             if e.code == 429:
-                raise GeminiError("Vượt giới hạn gói Gemini miễn phí, hãy đợi một lúc rồi chấm lại.") from e
-            raise GeminiError(f"Gemini lỗi {e.code}: {e.message}") from e
-    raise GeminiError("Gemini không phản hồi sau nhiều lần thử.")
+                raise GeminiError("Vượt giới hạn gói Gemini miễn phí, hãy đợi một lúc rồi chấm lại.", 429) from e
+            raise GeminiError(f"Gemini lỗi {e.code}: {e.message}", e.code) from e
+    raise GeminiError("Gemini không phản hồi sau nhiều lần thử.", 503)

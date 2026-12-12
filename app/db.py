@@ -39,6 +39,23 @@ CREATE TABLE IF NOT EXISTS results (
 );
 CREATE INDEX IF NOT EXISTS idx_results_key ON results(kind, file_hash, answer_hash);
 CREATE INDEX IF NOT EXISTS idx_results_created ON results(created_at);
+CREATE TABLE IF NOT EXISTS inbox (
+    id INTEGER PRIMARY KEY,
+    path TEXT NOT NULL,              -- đường dẫn tương đối trong thư mục theo dõi (đổi sang da-cham/ khi chấm xong)
+    kind TEXT NOT NULL,
+    class_name TEXT NOT NULL DEFAULT '',   -- tên thư mục con
+    student TEXT NOT NULL DEFAULT '',
+    size INTEGER NOT NULL,
+    mtime REAL NOT NULL,
+    status TEXT NOT NULL,            -- pending | grading | graded | error | old | skipped | done
+    attempts INTEGER NOT NULL DEFAULT 0,
+    next_try_at TEXT NOT NULL DEFAULT '',
+    error TEXT NOT NULL DEFAULT '',
+    result_id INTEGER,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_inbox_status ON inbox(status);
 """
 
 
@@ -94,6 +111,12 @@ def list_classes() -> list[dict]:
     def key(r):
         return [int(p) if p.isdigit() else p for p in re.split(r"(\d+)", r["name"].lower())]
     return [dict(r) for r in sorted(rows, key=key)]
+
+
+def get_class_by_name(name: str) -> dict | None:
+    with _conn() as con:
+        r = con.execute("SELECT * FROM classes WHERE lower(name) = lower(?)", (name.strip(),)).fetchone()
+    return dict(r) if r else None
 
 
 def get_class(class_id: int) -> dict | None:
@@ -213,4 +236,74 @@ def history(kind: str = "", class_name: str = "", q: str = "", limit: int = 200)
 
 def purge_expired() -> int:
     with _conn() as con:
+        con.execute("DELETE FROM inbox WHERE created_at < ? AND status != 'grading'", (_cutoff(),))
         return con.execute("DELETE FROM results WHERE created_at < ?", (_cutoff(),)).rowcount
+
+
+# ---------- thư mục theo dõi ----------
+INBOX_OPEN = ("pending", "grading", "error", "old", "skipped")  # file còn ở chỗ cũ, chưa chuyển vào da-cham/
+INBOX_VISIBLE = ("pending", "grading", "graded", "error", "old")
+
+
+def inbox_find_open(path: str) -> dict | None:
+    q = ",".join("?" * len(INBOX_OPEN))
+    with _conn() as con:
+        r = con.execute(f"SELECT * FROM inbox WHERE path = ? AND status IN ({q}) ORDER BY id DESC LIMIT 1",
+                        (path, *INBOX_OPEN)).fetchone()
+    return dict(r) if r else None
+
+
+def inbox_add(*, path: str, kind: str, class_name: str, student: str, size: int, mtime: float, status: str) -> int:
+    now = _iso(_now())
+    with _conn() as con:
+        return con.execute(
+            "INSERT INTO inbox(path, kind, class_name, student, size, mtime, status, created_at, updated_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (path, kind, class_name, student, size, mtime, status, now, now),
+        ).lastrowid
+
+
+def inbox_get(item_id: int) -> dict | None:
+    with _conn() as con:
+        r = con.execute("SELECT * FROM inbox WHERE id = ?", (item_id,)).fetchone()
+    return dict(r) if r else None
+
+
+def inbox_update(item_id: int, **fields) -> None:
+    if not fields:
+        return
+    fields["updated_at"] = _iso(_now())
+    sets = ", ".join(f"{k} = ?" for k in fields)
+    with _conn() as con:
+        con.execute(f"UPDATE inbox SET {sets} WHERE id = ?", (*fields.values(), item_id))
+
+
+def inbox_delete(item_id: int) -> None:
+    with _conn() as con:
+        con.execute("DELETE FROM inbox WHERE id = ?", (item_id,))
+
+
+def inbox_list(statuses: tuple[str, ...] = INBOX_VISIBLE) -> list[dict]:
+    q = ",".join("?" * len(statuses))
+    with _conn() as con:
+        rows = con.execute(f"SELECT * FROM inbox WHERE status IN ({q}) ORDER BY id", statuses).fetchall()
+    return [dict(r) for r in rows]
+
+
+def inbox_due(now_iso: str | None = None) -> list[dict]:
+    """Các bài đang chờ chấm và đã đến lượt (next_try_at đã qua)."""
+    now_iso = now_iso or _iso(_now())
+    with _conn() as con:
+        rows = con.execute("SELECT * FROM inbox WHERE status = 'pending' AND next_try_at <= ? ORDER BY id",
+                           (now_iso,)).fetchall()
+    return [dict(r) for r in rows]
+
+
+def inbox_reset_grading() -> None:
+    """Khi khởi động: bài đang chấm dở (app bị tắt giữa chừng) quay lại hàng chờ."""
+    with _conn() as con:
+        con.execute("UPDATE inbox SET status = 'pending' WHERE status = 'grading'")
+
+
+def iso_after(minutes: float) -> str:
+    return _iso(_now() + timedelta(minutes=minutes))

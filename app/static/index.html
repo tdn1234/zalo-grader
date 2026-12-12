@@ -24,6 +24,17 @@
   .ans-grid label { font-size:13px; color:var(--muted); display:flex; flex-direction:column; gap:4px; }
   .ans-grid textarea { min-height:140px; resize:vertical; color:#1d2939; }
   .spacer { margin-left:auto; }
+  .inbox { margin-top:14px; }
+  .inbox code { font-size:12px; background:#f2f4f7; padding:2px 6px; border-radius:6px; }
+  .inbox .ib-list { margin:8px 0 0; font-size:13px; }
+  .inbox .ib-item { display:flex; gap:8px; align-items:center; padding:4px 0; border-bottom:1px dashed var(--line); }
+  .inbox .ib-item .p { flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .inbox .ib-item button { padding:2px 8px; font-size:13px; }
+  .inbox .ib-warn { background:#fffaeb; border:1px solid #fedf89; border-radius:8px; padding:8px 10px; margin-top:8px; font-size:13px; }
+  .inbox .ib-err { background:#fef3f2; border:1px solid #fecdca; border-radius:8px; padding:8px 10px; margin-top:8px; font-size:13px; }
+  #ibCards:not(:empty) { margin-top:12px; }
+  .meta .warn { color:#b54708; }
+  button.done-btn { border-color:var(--ok); color:var(--ok); }
   details.history { margin-top:14px; }
   details.history > summary { cursor:pointer; font-weight:600; }
   .htable { width:100%; border-collapse:collapse; font-size:13px; margin-top:8px; }
@@ -99,6 +110,18 @@
       <button id="clsAdd">+ Thêm lớp</button><button id="clsRename">Đổi tên lớp</button><button id="clsDel">Xoá lớp</button>
     </div>
   </div>
+
+  <section class="panel inbox" id="inbox">
+    <div class="row" style="margin-top:0">
+      <b>Bài mới từ thư mục</b> <code id="ibDir"></code>
+      <span class="muted" id="ibStatus"></span>
+      <span class="spacer"></span>
+      <button id="ibToggle" class="primary">▶ Bắt đầu quét</button>
+    </div>
+    <div id="ibOld"></div>
+    <div id="ibErrors"></div>
+    <div class="cards" id="ibCards"></div>
+  </section>
 
   <details class="history" id="history">
     <summary>Lịch sử chấm <span class="muted" id="hInfo"></span></summary>
@@ -315,10 +338,12 @@ async function grade({ card, force }) {
   }
 }
 
-function createCard({ file, kind, name, classId = '', className = '', student = '' }) {
+function createCard({ file, kind, name, classId = '', className = '', student = '', source, audioUrl = '', inboxId = null, note = '' }) {
   const card = document.createElement('div');
   card.className = 'card';
   card._file = file; card._kind = kind; card._resultId = null;
+  card._source = source || (file ? 'upload' : 'history');
+  card._audioUrl = audioUrl; card._inboxId = inboxId; card._note = note;
   const clsCtl = file
     ? `<select class="card-cls" title="Lớp (đổi lớp sẽ chấm lại theo đáp án của lớp mới)">${classOptions(classId)}</select>`
     : `<select class="card-cls" disabled><option>${esc(className || 'Không chọn lớp')}</option></select>`;
@@ -328,12 +353,16 @@ function createCard({ file, kind, name, classId = '', className = '', student = 
       <span class="name" title="${esc(name)}">${esc(name)}</span>
       ${clsCtl}
       <input type="text" class="student" placeholder="Tên học sinh (tuỳ chọn)" value="${esc(student)}">
-      <div class="actions"><button class="retry" title="Gọi Gemini chấm mới, bỏ qua kết quả đã lưu" ${file ? '' : 'hidden'}>Chấm lại</button><button class="remove" title="Đóng card (không xoá lịch sử)">✕</button></div>
+      <div class="actions"><button class="retry" title="Gọi Gemini chấm mới, bỏ qua kết quả đã lưu" ${file ? '' : 'hidden'}>Chấm lại</button>${card._source === 'inbox' ? '<button class="done-btn" title="Đã copy và gửi Zalo xong, ẩn card này">✓ Xong</button>' : ''}<button class="remove" title="Đóng card (không xoá lịch sử)">✕</button></div>
     </div>
     <div class="meta"></div>
     <div class="body"><div class="spinner">Đang chờ…</div></div>`;
   $('.retry', card).onclick = () => enqueue(card, true);
   $('.remove', card).onclick = () => card.remove();
+  if (card._source === 'inbox') $('.done-btn', card).onclick = async () => {
+    try { await api(`/api/inbox/${inboxId}/done`, { method: 'POST' }); card.remove(); ibShown.delete(inboxId); }
+    catch (e) { toast(e.message); }
+  };
   $('.card-cls', card).onchange = e => {
     if (confirmDiscard()) setLastClass(e.target.value);   // file sau dùng lại lựa chọn này
     enqueue(card, false);
@@ -348,7 +377,10 @@ function showResult(card, d) {
   card._resultId = d.id;
   if (d.student && !$('.student', card).value) $('.student', card).value = d.student;
   const ans = d.answer ? `theo đáp án lớp <b>${esc(d.class_name)}</b>` : (d.class_name ? `lớp ${esc(d.class_name)}, chưa có đáp án → Gemini tự chấm` : 'không dùng đáp án');
-  $('.meta', card).innerHTML = !card._file
+  const note = card._note ? `<br><span class="warn">⚠ ${esc(card._note)}</span>` : '';
+  $('.meta', card).innerHTML = card._source === 'inbox'
+    ? `Từ thư mục · chấm lúc ${fmtDate(d.created_at)} · ${ans}${note}`
+    : !card._file
     ? `Từ lịch sử · chấm lúc ${fmtDate(d.created_at)} · ${ans}`
     : d.cached
     ? `<span class="cached">Đã chấm lúc ${fmtDate(d.created_at)}, lấy từ bộ nhớ (không tốn token)</span> · ${ans}`
@@ -388,7 +420,8 @@ function renderSpeaking(card, d) {
   const body = $('.body', card);
   const endings = d.ending_sounds.map(e => `<li><b>${esc(e.word)}</b> thiếu âm cuối ${esc(e.missing_sound)}</li>`).join('');
   const prons = d.pronunciation.map(p => `<li><b>${esc(p.word)}</b> → nghe như “${esc(p.heard_as)}”. ${esc(p.tip)}</li>`).join('');
-  const audio = card._file ? `<div class="row" style="margin-top:0"><audio controls src="${URL.createObjectURL(card._file)}"></audio></div>` : '';
+  const src = card._file ? URL.createObjectURL(card._file) : card._audioUrl;
+  const audio = src ? `<div class="row" style="margin-top:0"><audio controls preload="none" src="${src}"></audio></div>` : '';
   body.innerHTML = `
     ${audio}
     <p class="muted" style="margin:8px 0 4px">Gemini nghe được: “${esc(d.transcript)}”</p>
@@ -517,6 +550,88 @@ async function openResult(id) {
 $('#history').addEventListener('toggle', e => { if (e.target.open) loadHistory(); });
 $('#hKind').onchange = $('#hClass').onchange = $('#hReload').onclick = loadHistory;
 $('#hQ').oninput = debounce(loadHistory, 300);
+
+// ---------- thư mục theo dõi ----------
+const ibShown = new Map();  // inbox id -> card
+let ibRunning = false, ibBusy = false, ibOldSig = '', ibErrSig = '';
+const baseName = p => p.split('/').pop();
+
+function inboxNote(it) {
+  if (!it.class_name) return 'File để ở thư mục gốc, không thuộc lớp nào nên chấm không dùng đáp án.';
+  if (!it.class_known) return `Thư mục "${it.class_name}" không trùng tên lớp nào nên chấm không dùng đáp án.`;
+  return '';
+}
+
+async function inboxAction(url) {
+  try { await api(url, { method: 'POST' }); pollInbox(); } catch (e) { toast(e.message); }
+}
+
+function ibItemRow(it, buttons) {
+  return `<div class="ib-item"><span class="p" title="${esc(it.path)}">${esc(it.path)}</span>${it.error ? `<span class="muted">${esc(it.error)}</span>` : ''}
+    ${buttons.map(([label, url]) => `<button data-url="${url}">${label}</button>`).join('')}</div>`;
+}
+
+function bindButtons(el) { $$('button[data-url]', el).forEach(b => b.onclick = () => inboxAction(b.dataset.url)); }
+
+async function pollInbox() {
+  let d;
+  try { d = await api('/api/inbox'); }
+  catch (e) { $('#ibStatus').textContent = '· không đọc được trạng thái: ' + e.message; return; }
+  ibRunning = d.running;
+  $('#ibDir').textContent = d.dir;
+  const c = d.counts, n = k => c[k] || 0;
+  ibBusy = n('grading') > 0;
+  const busy = [n('pending') && `chờ ${n('pending')}`, n('grading') && `đang chấm ${n('grading')}`, n('error') && `lỗi ${n('error')}`].filter(Boolean).join(' · ');
+  const until = d.stop_at ? ` · tự dừng lúc ${new Date(d.stop_at).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })} nếu không có file mới` : '';
+  $('#ibStatus').textContent = (d.running ? '· đang quét' + until : '· đang dừng (bấm "Bắt đầu quét" để tự chấm file mới)') + (busy ? ' · ' + busy : '');
+  $('#ibToggle').textContent = d.running ? '■ Dừng quét' : '▶ Bắt đầu quét';
+  $('#ibToggle').classList.toggle('primary', !d.running);
+
+  const old = d.items.filter(i => i.status === 'old');
+  const oldSig = JSON.stringify(old.map(i => i.id));
+  if (oldSig !== ibOldSig) {
+    ibOldSig = oldSig;
+    $('#ibOld').innerHTML = old.length ? `<div class="ib-warn">Có <b>${old.length}</b> file cũ hơn ${d.max_age_days} ngày chưa chấm. Chấm hết sẽ tốn lượt Gemini.
+      <div class="row"><button data-url="/api/inbox/old/grade">Chấm tất cả</button><button data-url="/api/inbox/old/skip">Bỏ qua tất cả</button></div>
+      <div class="ib-list">${old.map(i => ibItemRow(i, [['Chấm', `/api/inbox/${i.id}/retry`], ['Bỏ qua', `/api/inbox/${i.id}/skip`]])).join('')}</div></div>` : '';
+    bindButtons($('#ibOld'));
+  }
+
+  const errs = d.items.filter(i => i.status === 'error' || (i.status === 'pending' && i.error));
+  const errSig = JSON.stringify(errs.map(i => [i.id, i.status, i.error]));
+  if (errSig !== ibErrSig) {
+    ibErrSig = errSig;
+    $('#ibErrors').innerHTML = errs.length ? `<div class="ib-err"><b>Bài chưa chấm được</b> (file vẫn để nguyên chỗ cũ)
+      <div class="ib-list">${errs.map(i => i.status === 'pending'
+        ? ibItemRow({ ...i, error: 'Sẽ tự thử lại sau ít phút. ' + i.error }, [])
+        : ibItemRow(i, [['Chấm lại', `/api/inbox/${i.id}/retry`], ['Bỏ qua', `/api/inbox/${i.id}/skip`]])).join('')}</div></div>` : '';
+    bindButtons($('#ibErrors'));
+  }
+
+  const graded = d.items.filter(i => i.status === 'graded');
+  const ids = new Set(graded.map(i => i.id));
+  for (const [id, card] of ibShown) if (!ids.has(id)) { card.remove(); ibShown.delete(id); }
+  for (const it of graded) {
+    if (ibShown.has(it.id)) continue;
+    ibShown.set(it.id, null);
+    try {
+      const r = await api('/api/results/' + it.result_id);
+      const card = createCard({ file: null, kind: r.kind, name: baseName(it.path), className: r.class_name || it.class_name,
+        student: r.student, source: 'inbox', audioUrl: r.kind === 'speaking' ? `/api/inbox/${it.id}/file` : '',
+        inboxId: it.id, note: inboxNote(it) });
+      $('#ibCards').prepend(card);
+      showResult(card, r);
+      ibShown.set(it.id, card);
+      if ($('#history').open) loadHistory();
+    } catch (e) { ibShown.delete(it.id); }
+  }
+}
+
+$('#ibToggle').onclick = () => inboxAction(ibRunning ? '/api/inbox/stop' : '/api/inbox/start');
+pollInbox();
+// Chỉ hỏi server khi đang quét hoặc còn bài đang chấm dở; đang dừng thì không làm gì
+setInterval(() => { if (!document.hidden && (ibRunning || ibBusy)) pollInbox(); }, 5000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) pollInbox(); });
 
 loadClasses();
 </script>

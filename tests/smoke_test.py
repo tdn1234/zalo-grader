@@ -6,10 +6,12 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 os.environ["MOCK_GEMINI"] = "1"
 os.environ["DATA_DIR"] = tempfile.mkdtemp(prefix="grader-test-")  # DB riêng cho test
+os.environ["INBOX_DIR"] = tempfile.mkdtemp(prefix="grader-inbox-")
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from fastapi.testclient import TestClient  # noqa: E402
@@ -149,6 +151,165 @@ def test_purge_expired():
     assert db.find_cached("speaking", "old", "") is None
     assert db.purge_expired() >= 1
     assert db.get_result(row["id"]) is None
+
+
+def _tick_and_wait():
+    import asyncio
+
+    from app import watcher
+
+    async def go():
+        tasks = await watcher.tick()
+        if tasks:
+            await asyncio.gather(*tasks)
+    asyncio.run(go())
+
+
+def _inbox_items():
+    return client.get("/api/inbox").json()["items"]
+
+
+def test_watcher_student_names():
+    from app.watcher import student_from_filename as s
+
+    assert s("Nguyen_Van_An.mp4") == "Nguyen Van An"
+    assert s("Bình (1).jpg") == "Bình"
+    for auto in ["IMG_1234.jpg", "VID_20261212_101010.mp4", "1702345678901.jpg", "zalo_abc.jpg",
+                 "3f2a9c1b7d4e5f60a1b2.jpg", "Screenshot 2026-12-12.png"]:
+        assert s(auto) == "", auto
+
+
+def test_watcher_flow():
+    from app import watcher
+
+    root = watcher.INBOX_DIR
+    k31 = _class("k3.1")
+    client.put(f"/api/classes/{k31['id']}", json={"grammar_answer": "1. goes"})
+    (root / "k3.1").mkdir(parents=True, exist_ok=True)
+    (root / "lop-la").mkdir(exist_ok=True)
+    img = Image.new("RGB", (900, 700), "#fdfdfd")
+    buf = io.BytesIO(); img.save(buf, format="JPEG")
+    (root / "k3.1" / "Hoa.jpg").write_bytes(buf.getvalue())
+    (root / "lop-la" / "IMG_0001.jpg").write_bytes(buf.getvalue())
+    (root / "k3.1" / "Dang_tai.mp4.crdownload").write_bytes(b"xx")   # đang tải dở: bỏ qua
+    (root / "k3.1" / "ghi-chu.txt").write_text("không phải bài")      # không phải ảnh/video: bỏ qua
+    old = root / "k3.1" / "Cu.jpg"
+    old.write_bytes(make_image())
+    os.utime(old, (time.time() - 10 * 86400,) * 2)
+
+    _tick_and_wait()                       # lần quét 1: mới thấy file, chưa chắc tải xong
+    assert _inbox_items() == []
+    _tick_and_wait()                       # lần quét 2: kích thước không đổi -> chấm
+
+    items = {i["path"]: i for i in _inbox_items()}
+    hoa = items["k3.1/da-cham/Hoa.jpg"]
+    assert hoa["status"] == "graded" and hoa["student"] == "Hoa" and hoa["class_known"]
+    assert not (root / "k3.1" / "Hoa.jpg").exists() and (root / "k3.1" / "da-cham" / "Hoa.jpg").exists()
+    r = client.get(f"/api/results/{hoa['result_id']}").json()
+    assert r["class_name"] == "k3.1" and r["answer"] == "1. goes" and r["student"] == "Hoa"
+
+    la = items["lop-la/da-cham/IMG_0001.jpg"]
+    assert la["status"] == "graded" and la["student"] == "" and la["class_known"] is False
+    # cùng nội dung ảnh nhưng khác đáp án (không có lớp) -> kết quả riêng
+    assert la["result_id"] != hoa["result_id"]
+
+    assert items["k3.1/Cu.jpg"]["status"] == "old"
+    assert not any("crdownload" in p or p.endswith(".txt") for p in items)
+
+    # file được phục vụ để nghe lại; ngoài thư mục thì không
+    assert client.get(f"/api/inbox/{hoa['id']}/file").status_code == 200
+
+    # Xong -> ẩn khỏi danh sách
+    assert client.post(f"/api/inbox/{hoa['id']}/done").status_code == 200
+    assert "k3.1/da-cham/Hoa.jpg" not in {i["path"] for i in _inbox_items()}
+
+    # file cũ: bỏ qua tất cả rồi chấm lại riêng
+    assert client.post("/api/inbox/old/skip").json()["count"] == 1
+    from app import db
+    cu = db.inbox_find_open("k3.1/Cu.jpg")
+    assert cu["status"] == "skipped"
+    _tick_and_wait()
+    assert db.inbox_get(cu["id"])["status"] == "skipped"   # không tự chấm lại
+    assert client.post(f"/api/inbox/{cu['id']}/retry").status_code == 200
+    _tick_and_wait()
+    assert db.inbox_get(cu["id"])["status"] == "graded"
+    assert (root / "k3.1" / "da-cham" / "Cu.jpg").exists()
+
+    # cùng tên file lần sau -> đổi tên trong da-cham, không ghi đè
+    (root / "k3.1" / "Hoa.jpg").write_bytes(make_image())
+    _tick_and_wait(); _tick_and_wait()
+    assert (root / "k3.1" / "da-cham" / "Hoa_2.jpg").exists()
+
+
+def test_watcher_start_stop():
+    from app import watcher
+
+    assert client.get("/api/inbox").json()["running"] is False      # mặc định: đang dừng
+    with TestClient(app) as c:                                        # giữ event loop cho vòng quét
+        assert c.post("/api/inbox/start").json()["running"] is True
+        st = c.get("/api/inbox").json()
+        assert st["running"] is True and st["stop_at"]
+        assert c.post("/api/inbox/stop").json()["running"] is False
+        assert c.get("/api/inbox").json()["running"] is False
+    assert not watcher.is_running()
+
+
+def test_watcher_idle_auto_stop():
+    import asyncio
+
+    from app import watcher
+
+    old = watcher.IDLE_MINUTES, watcher.INTERVAL
+    watcher.IDLE_MINUTES, watcher.INTERVAL = 0.002, 0.05             # ~0,12 giây
+    try:
+        async def go():
+            watcher.start()
+            assert watcher.is_running()
+            await asyncio.sleep(0.6)
+            return watcher.is_running()
+        assert asyncio.run(go()) is False
+    finally:
+        watcher.IDLE_MINUTES, watcher.INTERVAL = old
+        watcher.stop()
+
+
+def test_watcher_errors():
+    from app import db, watcher
+
+    root = watcher.INBOX_DIR
+    (root / "k5").mkdir(exist_ok=True)
+    (root / "k5" / "Hong.mp4").write_bytes(b"day khong phai video")
+    _tick_and_wait(); _tick_and_wait()
+    item = db.inbox_find_open("k5/Hong.mp4")
+    assert item["status"] == "error" and item["error"]
+    assert (root / "k5" / "Hong.mp4").exists()            # file lỗi để nguyên
+
+    # người dùng xoá file -> bản ghi lỗi biến mất
+    (root / "k5" / "Hong.mp4").unlink()
+    _tick_and_wait()
+    assert db.inbox_get(item["id"]) is None
+
+
+def test_watcher_retry_on_quota():
+    from app import db, gemini, service, watcher
+
+    root = watcher.INBOX_DIR
+    (root / "k5" / "Lan.jpg").write_bytes(make_image())
+    real = service.grade
+
+    async def quota(*a, **k):
+        raise gemini.GeminiError("Vượt giới hạn", 429)
+    service.grade = quota
+    try:
+        _tick_and_wait(); _tick_and_wait()
+    finally:
+        service.grade = real
+    item = db.inbox_find_open("k5/Lan.jpg")
+    assert item["status"] == "pending" and item["attempts"] == 1 and item["next_try_at"]
+    assert not db.inbox_due()   # chưa đến giờ thử lại
+    db.inbox_update(item["id"], next_try_at="")
+    _tick_and_wait()
+    assert db.inbox_get(item["id"])["status"] == "graded"
 
 
 if __name__ == "__main__":

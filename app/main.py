@@ -3,21 +3,21 @@ import json
 import logging
 import os
 from contextlib import asynccontextmanager
+from datetime import datetime, timezone
 from pathlib import Path
 
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.concurrency import run_in_threadpool
+from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import db, gemini, grammar, speaking
+from . import db, gemini, grammar, service, watcher
 
 logging.basicConfig(level=logging.INFO)
 log = logging.getLogger("app")
 
 MAX_UPLOAD_MB = int(os.getenv("MAX_UPLOAD_MB", "100"))
-# Gói Gemini miễn phí giới hạn số request/phút: xử lý tối đa N bài cùng lúc
-_sem = asyncio.Semaphore(int(os.getenv("MAX_CONCURRENCY", "2")))
 
 db.init()
 
@@ -36,9 +36,11 @@ async def _purge_loop():
 
 @asynccontextmanager
 async def lifespan(_app):
+    db.inbox_reset_grading()  # bài đang chấm dở lúc app bị tắt -> quay lại hàng chờ
     task = asyncio.create_task(_purge_loop())
     yield
     task.cancel()
+    watcher.stop()
 
 
 app = FastAPI(title="Chấm bài tiếng Anh", lifespan=lifespan)
@@ -51,16 +53,6 @@ async def _read(file: UploadFile) -> bytes:
     if len(data) > MAX_UPLOAD_MB * 1024 * 1024:
         raise HTTPException(413, f"File lớn hơn {MAX_UPLOAD_MB}MB.")
     return data
-
-
-async def _run(fn, *args):
-    async with _sem:
-        try:
-            return await run_in_threadpool(fn, *args)
-        except ValueError as e:
-            raise HTTPException(400, str(e))
-        except gemini.GeminiError as e:
-            raise HTTPException(502, str(e))
 
 
 def _bad_request(fn, *args, **kwargs):
@@ -131,27 +123,14 @@ def delete_class(class_id: int):
 async def _grade(kind: str, file: UploadFile, class_id: str, student: str, force: bool) -> dict:
     data = await _read(file)
     cls = db.get_class(int(class_id)) if class_id.strip().isdigit() else None
-    answer = cls[db.ANSWER_FIELD[kind]].strip() if cls else ""
-    class_name = cls["name"] if cls else ""
-    file_hash = db.sha256(data)
-
-    if not force:
-        row = db.find_cached(kind, file_hash, db.answer_hash(answer))
-        if row:
-            changes = {"class_name": class_name}
-            if student.strip():
-                changes["student"] = student
-            return _response(db.update_result(row["id"], **changes), cached=True)
-
     filename = file.filename or ("video.mp4" if kind == "speaking" else "anh.jpg")
-    image = None
-    if kind == "speaking":
-        result, usage = await _run(speaking.grade, data, filename, answer)
-    else:
-        image, result, usage = await _run(grammar.grade, data, answer)
-    row = db.save_result(kind=kind, file_hash=file_hash, answer=answer, class_name=class_name, student=student,
-                         filename=filename, result=result.model_dump(), usage=usage, image=image)
-    return _response(row, cached=False)
+    try:
+        row, cached = await service.grade(kind, data, filename, cls, student, force)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    except gemini.GeminiError as e:
+        raise HTTPException(502, str(e))
+    return _response(row, cached)
 
 
 @app.post("/api/speaking")
@@ -198,6 +177,93 @@ def delete_result(result_id: int):
     if not db.delete_result(result_id):
         raise HTTPException(404, "Không tìm thấy kết quả.")
     return {"ok": True}
+
+
+# ---------- thư mục theo dõi ----------
+def _inbox_item(item_id: int) -> dict:
+    item = db.inbox_get(item_id)
+    if not item:
+        raise HTTPException(404, "Không tìm thấy bài trong thư mục theo dõi.")
+    return item
+
+
+@app.get("/api/inbox")
+def inbox():
+    items = db.inbox_list()
+    known = {c["name"].lower() for c in db.list_classes()}
+    for it in items:
+        it["class_known"] = not it["class_name"] or it["class_name"].lower() in known
+    counts = {}
+    for it in items:
+        counts[it["status"]] = counts.get(it["status"], 0) + 1
+    return {
+        "running": watcher.is_running(),
+        "stop_at": (datetime.fromtimestamp(watcher.stop_at(), timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+                    if watcher.stop_at() else None),
+        "idle_minutes": watcher.IDLE_MINUTES,
+        "dir": os.getenv("WATCH_DIR") or str(watcher.INBOX_DIR),
+        "max_age_days": watcher.MAX_AGE_DAYS,
+        "counts": counts,
+        "items": items,
+    }
+
+
+# async def: chạy trong event loop nên tạo/huỷ được vòng quét
+@app.post("/api/inbox/start")
+async def inbox_start():
+    watcher.start()
+    return {"running": True}
+
+
+@app.post("/api/inbox/stop")
+async def inbox_stop():
+    watcher.stop()
+    return {"running": False}
+
+
+@app.post("/api/inbox/old/{action}")
+def inbox_old_all(action: str):
+    if action not in ("grade", "skip"):
+        raise HTTPException(404)
+    items = db.inbox_list(("old",))
+    for it in items:
+        db.inbox_update(it["id"], status="pending" if action == "grade" else "skipped", attempts=0, error="")
+    return {"count": len(items)}
+
+
+@app.post("/api/inbox/{item_id}/done")
+def inbox_done(item_id: int):
+    if _inbox_item(item_id)["status"] != "graded":
+        raise HTTPException(400, "Bài này chưa chấm xong.")
+    db.inbox_update(item_id, status="done")
+    return {"ok": True}
+
+
+@app.post("/api/inbox/{item_id}/retry")
+def inbox_retry(item_id: int):
+    """Chấm bài bị lỗi hoặc bài cũ đang chờ quyết định (vòng quét sẽ nhặt ở lần kế tiếp)."""
+    if _inbox_item(item_id)["status"] not in ("error", "old", "skipped"):
+        raise HTTPException(400, "Bài này không ở trạng thái chờ chấm lại.")
+    db.inbox_update(item_id, status="pending", attempts=0, error="", next_try_at="")
+    return {"ok": True}
+
+
+@app.post("/api/inbox/{item_id}/skip")
+def inbox_skip(item_id: int):
+    if _inbox_item(item_id)["status"] not in ("error", "old"):
+        raise HTTPException(400, "Chỉ bỏ qua được bài cũ hoặc bài lỗi.")
+    db.inbox_update(item_id, status="skipped")
+    return {"ok": True}
+
+
+@app.get("/api/inbox/{item_id}/file")
+def inbox_file(item_id: int):
+    """File gốc (để nghe lại video). Chỉ phục vụ file nằm trong thư mục theo dõi."""
+    root = watcher.INBOX_DIR.resolve()
+    path = (root / _inbox_item(item_id)["path"]).resolve()
+    if root not in path.parents or not path.is_file():
+        raise HTTPException(404, "File không còn trong thư mục.")
+    return FileResponse(path)
 
 
 app.mount("/", StaticFiles(directory=Path(__file__).parent / "static", html=True), name="static")

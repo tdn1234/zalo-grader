@@ -8,6 +8,7 @@
 Ứng dụng không chấm điểm. Bạn sao chép nhận xét hoặc ảnh đã sửa rồi tự dán vào Zalo.
 
 - **Đáp án theo lớp (tuỳ chọn):** mỗi lớp (k1.1 … k7) có một đáp án video và một đáp án ngữ pháp, lưu lâu dài. Câu nào có trong đáp án thì Gemini chấm theo đáp án, câu nào không có thì Gemini tự giải.
+- **Thư mục theo dõi:** lưu ảnh/video từ Zalo vào thư mục theo lớp (`bai-nop/k3.1/`...), app tự chấm theo đáp án của lớp đó và chuyển file vào `da-cham/`.
 - **Lưu kết quả 30 ngày:** gửi lại đúng file đó với cùng đáp án thì ứng dụng lấy kết quả đã lưu, không gọi Gemini nữa. Có trang lịch sử để xem lại. Quá 30 ngày thì kết quả tự xoá.
 
 ## Chạy bằng Docker (Windows / Mac / Linux)
@@ -38,14 +39,25 @@ Nếu muốn thử giao diện mà chưa có key, đặt `MOCK_GEMINI=1` trong f
 5. **Đáp án:** chọn lớp ở ô "Lớp", bấm **✎ Sửa đáp án**, dán đáp án video và/hoặc ngữ pháp mới nhất rồi bấm **Lưu đáp án**. Mỗi lớp chỉ giữ đáp án mới nhất. Đáp án ngữ pháp có thể chỉ ghi một phần, ví dụ `1. goes  2. an`.
 6. **Chọn lớp cho từng bài:** file kéo vào sẽ dùng lớp đang chọn. Mỗi card có ô lớp riêng; đổi lớp trên card thì bài đó được chấm lại theo đáp án lớp mới, và các file sau cũng mặc định dùng lớp này. Ô tên học sinh là tuỳ chọn, dùng để tìm trong lịch sử.
 7. **Kết quả đã lưu:** nếu card ghi "lấy từ bộ nhớ" nghĩa là bài này đã chấm rồi, không tốn token. Muốn Gemini chấm mới thì bấm **Chấm lại**. Những gì bạn sửa (nhận xét, lỗi bỏ chọn, đáp án đỏ) được tự lưu.
-8. **Lịch sử chấm:** mở mục "Lịch sử chấm" để lọc theo loại bài, lớp, hoặc tìm theo tên học sinh hay tên file. Bấm **Mở** để xem lại và copy.
+8. **Thư mục theo dõi (không cần kéo thả):** xem mục bên dưới.
+9. **Lịch sử chấm:** mở mục "Lịch sử chấm" để lọc theo loại bài, lớp, hoặc tìm theo tên học sinh hay tên file. Bấm **Mở** để xem lại và copy.
+
+## Thư mục theo dõi
+
+1. Tạo các thư mục con theo **đúng tên lớp** trong thư mục theo dõi (mặc định `bai-nop/` cạnh mã nguồn), ví dụ `bai-nop/k3.1`, `bai-nop/k5`. Muốn dùng thư mục khác thì đặt `WATCH_DIR` trong `.env` (Windows dùng dấu `/`, ví dụ `WATCH_DIR=D:/Bai nop`) rồi chạy lại `docker compose up -d`.
+2. Cho máy hỏi nơi lưu mỗi lần tải:
+   - **Zalo PC:** khi tải ảnh/video, chọn thư mục lớp tương ứng.
+   - **Zalo Web trên Chrome:** Cài đặt → Tệp đã tải xuống → bật **"Hỏi vị trí lưu từng tệp trước khi tải xuống"**.
+3. Đặt tên file theo tên học sinh nếu muốn (ví dụ `Nguyen_An.mp4`), app tự điền tên. Tên máy tự đặt như `IMG_1234` thì bỏ trống.
+4. Bấm **▶ Bắt đầu quét** khi bắt đầu chấm bài. App quét thư mục mỗi 5 giây, chấm file mới (kể cả khi trang web đang đóng) rồi chuyển file vào `<lớp>/da-cham/`. Chấm xong thì bấm **■ Dừng quét**; nếu quên, app tự dừng sau 30 phút không có file mới. Mở app hoặc khởi động lại máy thì luôn ở trạng thái dừng, không tốn tài nguyên. Kết quả hiện ở khu vực **"Bài mới từ thư mục"**. Copy, gửi Zalo xong thì bấm **✓ Xong** để ẩn card (vẫn còn trong lịch sử).
+5. File cũ hơn 3 ngày không tự chấm: app hỏi **Chấm** hay **Bỏ qua**. File lỗi để nguyên chỗ cũ, có nút **Chấm lại**. Gemini hết lượt thì app tự thử lại sau 5 phút.
 
 ## Tuỳ chỉnh
 
 | Muốn đổi | Sửa ở đâu |
 |---|---|
 | Giọng văn, độ dài, cách xưng hô, tiêu chí chấm | `app/prompts.py` |
-| Model Gemini, số bài chấm cùng lúc, số ngày lưu kết quả | `.env` |
+| Model Gemini, số bài chấm cùng lúc, số ngày lưu kết quả, thư mục theo dõi | `.env` |
 | Màu, cỡ chữ, vị trí đáp án đỏ trên ảnh | hàm `draw()` trong `app/static/index.html` |
 | Mở cho điện thoại trong cùng mạng wifi | `docker-compose.yml`: đổi thành `"8000:8000"` |
 
@@ -62,7 +74,9 @@ Nếu mở từ điện thoại qua địa chỉ `http://192.168.x.x`, trình du
 
 ```
 app/main.py        API FastAPI: chấm bài, lớp/đáp án, lịch sử
-app/db.py          SQLite: đáp án theo lớp, kết quả chấm (cache 30 ngày)
+app/db.py          SQLite: đáp án theo lớp, kết quả chấm (cache 30 ngày), hàng chờ thư mục theo dõi
+app/service.py     logic chấm dùng chung (cache, giới hạn số bài chấm cùng lúc)
+app/watcher.py     thư mục theo dõi: quét, chấm, chuyển vào da-cham/
 app/speaking.py    tách audio bằng ffmpeg rồi gọi Gemini (phát âm)
 app/grammar.py     chuẩn hoá ảnh (xoay theo EXIF, thu nhỏ) rồi gọi Gemini (khung lỗi)
 app/gemini.py      gọi Gemini với đầu ra JSON, tự thử lại khi gặp lỗi 429/503

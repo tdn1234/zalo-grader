@@ -8,4 +8,9 @@ services:
     volumes:
       # Đáp án và lịch sử chấm (SQLite). Giữ nguyên khi rebuild; xoá thư mục này là mất dữ liệu.
       - ./data:/srv/data
+      # Thư mục theo dõi: lưu bài từ Zalo vào <thư mục>/<lớp>/ là app tự chấm.
+      # Đổi bằng WATCH_DIR trong .env (Windows: WATCH_DIR=D:/Bai nop)
+      - ${WATCH_DIR:-./bai-nop}:/srv/inbox
+    environment:
+      INBOX_DIR: /srv/inbox
     restart: unless-stopped
