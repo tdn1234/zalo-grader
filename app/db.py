@@ -350,7 +350,7 @@ def history(kind: str = "", class_name: str = "", q: str = "", limit: int = 200)
         d = dict(r)
         res = json.loads(d.pop("result"))
         d["summary"] = (res.get("transcript") if d["kind"] == "speaking"
-                        else f"{res.get('task_summary', '')} · {len(res.get('corrections', []))} lỗi")
+                        else (f"{res.get('task_summary', '')} · {len(res['corrections'])} lỗi" if res.get("corrections") else "✓ Không có lỗi"))
         d["has_answer"] = bool(d["has_answer"])
         d["model"] = (json.loads(d.pop("usage") or "{}") or {}).get("model", "")
         out.append(d)

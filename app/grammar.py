@@ -84,6 +84,8 @@ def _clean(result: GrammarResult) -> GrammarResult:
         c.box_2d = [y0, x0, y1, x1]
         ok.append(c)
     result.corrections = ok
+    if not ok:  # bài không có lỗi: không cần tóm tắt hay nhận xét (giao diện chỉ hiện ảnh + "Không có lỗi")
+        result.task_summary = result.message = ""
     return result
 
 
@@ -91,7 +93,7 @@ def grade(data: bytes, answer: str = "", provider: str = "gemini") -> tuple[byte
     image = prepare_image(data)
     if provider == qwen.PROVIDER:
         if gemini.MOCK:
-            return image, _mock(), gemini.mock_usage({"IMAGE": 1200, "TEXT": 800}, provider)
+            return image, _clean(_mock(image)), gemini.mock_usage({"IMAGE": 1200, "TEXT": 800}, provider)
         parts = [qwen.image_part(image)]
         if answer.strip():
             parts.append(qwen.text_part(prompts.GRAMMAR_ANSWER.format(answer=answer.strip())))
@@ -101,7 +103,7 @@ def grade(data: bytes, answer: str = "", provider: str = "gemini") -> tuple[byte
         return image, _clean(from_qwen(res, w, h)), usage
 
     if gemini.MOCK:
-        return image, _mock(), gemini.mock_usage({"IMAGE": 1100, "TEXT": 700})
+        return image, _clean(_mock(image)), gemini.mock_usage({"IMAGE": 1100, "TEXT": 700})
 
     from google.genai import types
 
@@ -117,7 +119,12 @@ def to_data_url(jpeg: bytes) -> str:
     return "data:image/jpeg;base64," + base64.b64encode(jpeg).decode()
 
 
-def _mock() -> GrammarResult:
+def _mock(image: bytes = b"") -> GrammarResult:
+    # MOCK: ảnh gần như toàn màu xanh lá -> bài không có lỗi (để test giao diện "Không có lỗi")
+    if image:
+        r, g, b = Image.open(io.BytesIO(image)).convert("RGB").resize((1, 1)).getpixel((0, 0))
+        if g > 180 and r < 90 and b < 90:
+            return GrammarResult(task_summary="Bài giả lập không có lỗi", corrections=[], message="Con làm đúng hết.")
     return GrammarResult(
         task_summary="Chia động từ thì hiện tại đơn (bản giả lập)",
         corrections=[

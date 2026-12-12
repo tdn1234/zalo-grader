@@ -82,6 +82,7 @@
   .cls-item input { flex:1; font:inherit; font-size:14px; padding:3px 6px; border:1px solid var(--line); border-radius:6px; }
   #clsAddForm input { flex:1; font:inherit; font-size:14px; border:1px solid var(--line); border-radius:8px; padding:6px 8px; }
   #stuList { width:100%; min-height:240px; resize:vertical; font:inherit; font-size:14px; border:1px solid var(--line); border-radius:8px; padding:8px; }
+  .no-err { margin:0; font-size:20px; font-weight:600; color:#15803d; }
   #acBox { position:absolute; z-index:30; background:#fff; border:1px solid var(--line); border-radius:8px; box-shadow:0 6px 20px rgba(0,0,0,.12); max-height:260px; overflow:auto; min-width:200px; font-size:14px; }
   #acBox div { padding:6px 10px; cursor:pointer; white-space:nowrap; }
   #acBox div.act, #acBox div:hover { background:#eef4ff; }
@@ -830,7 +831,16 @@ function findFreeSpot(grid, blocked, w, h, margin) {
 
 function renderGrammar(card, d) {
   const body = $('.body', card);
-  body.innerHTML = `
+  const clean = !d.corrections.length;   // không có lỗi: chỉ hiện ảnh đã upload + nút copy/tải, không có nhận xét
+  body.innerHTML = clean ? `
+    <div class="grid2">
+      <div>
+        <canvas></canvas>
+        <div class="row"><button class="primary copy-img">Copy ảnh</button><button class="dl-img">Tải ảnh</button>
+          <label class="name-opt" hidden><input type="checkbox" class="name-on"></label></div>
+      </div>
+      <div><p class="no-err">✓ Không có lỗi</p></div>
+    </div>` : `
     <div class="grid2">
       <div>
         <canvas></canvas>
@@ -849,7 +859,7 @@ function renderGrammar(card, d) {
   let message = ed.message ?? d.message;
   const save = editSaver(card);
   const saveAll = () => save({ message, corrections: state.map(c => ({ on: c.on, correct: c.correct })) });
-  body.append(messageBlock(message, v => { message = v; saveAll(); }));
+  if (!clean) body.append(messageBlock(message, v => { message = v; saveAll(); }));
 
   const canvas = $('canvas', body);
   const list = $('.corr-list', body);

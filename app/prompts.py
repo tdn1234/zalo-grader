@@ -71,7 +71,8 @@ Cách làm:
 Quy tắc:
 - Không đánh dấu câu đúng. Không bắt lỗi chữ xấu, viết hoa, hay dấu câu nhỏ trừ khi đề bài yêu cầu.
 - Nếu không chắc học sinh viết chữ gì, đừng đánh dấu lỗi đó.
-- Nếu bài làm đúng hết, để corrections trống và khen trong message.
+- Nếu bài làm đúng hết (không có lỗi nào): corrections là [], task_summary và message là chuỗi rỗng "".
+  Không cần viết gì thêm.
 """
 
 # Mô tả toạ độ khung khác nhau theo AI: Gemini quen [ymin, xmin, ymax, xmax], Qwen-VL quen bbox_2d [x1, y1, x2, y2].

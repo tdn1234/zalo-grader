@@ -239,6 +239,19 @@ for (const id of [uiCls, 'Lop UI 3']) {
 }
 check('xoá lớp', !(await page.$$eval('#clsSel option', o => o.map(x => x.textContent))).some(t => t.startsWith('Lop UI')));
 
+// ---- ảnh không có lỗi: chỉ hiện ảnh + "Không có lỗi", không có nhận xét ----
+await page.click('#clear');
+const green = Buffer.from(await page.evaluate(() => { const c = document.createElement('canvas'); c.width = 400; c.height = 300;
+  const x = c.getContext('2d'); x.fillStyle = '#14c828'; x.fillRect(0, 0, 400, 300); return c.toDataURL('image/png').split(',')[1]; }), 'base64');
+await page.setInputFiles('#picker', { name: 'dung-het.png', mimeType: 'image/png', buffer: green });
+await page.click('#startBtn');
+await page.waitForFunction(() => document.querySelector('#cards .card .no-err'), null, { timeout: 15000 });
+const clean = await page.$eval('#cards .card', c => ({ msg: !!c.querySelector('.msg'), corr: c.querySelectorAll('.corr').length,
+  copy: !!c.querySelector('.copy-img') && !!c.querySelector('.dl-img'), name: !c.querySelector('.name-opt') || c.querySelector('.name-opt').hidden,
+  canvas: c.querySelector('canvas').width, text: c.querySelector('.no-err').textContent }));
+check('ảnh không có lỗi: chỉ hiện ảnh + "Không có lỗi", vẫn có Copy/Tải ảnh, không có nhận xét',
+  !clean.msg && clean.corr === 0 && clean.copy && clean.name && clean.canvas > 0 && /Không có lỗi/.test(clean.text), JSON.stringify(clean));
+
 await page.evaluate(() => window.scrollTo(0, 0));
 await drop(...await center('#drop'), [mk('Z.png')]);
 const firstCardTop = await page.$eval('#cards .card', el => el.getBoundingClientRect().top);

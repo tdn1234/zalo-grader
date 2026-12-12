@@ -66,6 +66,22 @@ def test_grammar():
     assert d["usage"]["total"] > 0
 
 
+def test_grammar_no_errors():
+    # MOCK: ảnh xanh lá = bài không có lỗi -> không có tóm tắt / nhận xét, lịch sử ghi "Không có lỗi"
+    buf = io.BytesIO()
+    Image.new("RGB", (800, 600), (20, 200, 40)).save(buf, format="JPEG")
+    d = client.post("/api/grammar", files={"file": ("dung-het.jpg", buf.getvalue(), "image/jpeg")}).json()
+    assert d["corrections"] == [] and d["message"] == "" and d["task_summary"] == ""
+    assert d["image"].startswith("data:image/jpeg;base64,")
+    row = next(r for r in client.get("/api/history?q=dung-het").json())
+    assert row["summary"] == "✓ Không có lỗi"
+
+    from app.grammar import Correction, GrammarResult, _clean
+    r = _clean(GrammarResult(task_summary="x", message="Khen", corrections=[
+        Correction(box_2d=[0, 0, 0, 0], wrong="a", correct="b", reason="")]))   # khung lỗi không hợp lệ bị bỏ -> coi như không lỗi
+    assert r.corrections == [] and r.message == "" and r.task_summary == ""
+
+
 def test_grammar_resizes():
     from app.grammar import MAX_SIDE, prepare_image
 

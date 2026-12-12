@@ -35,6 +35,7 @@ Nếu muốn thử giao diện mà chưa có key, đặt `MOCK_GEMINI=1` trong f
    - Sửa nhận xét nếu cần, rồi bấm **Copy nhận xét**.
 4. **Bài ngữ pháp:**
    - Bỏ chọn những lỗi Gemini đánh dấu nhầm, hoặc sửa đáp án trong ô màu đỏ. Ảnh được vẽ lại ngay.
+   - Ảnh **không có lỗi** chỉ hiện ảnh đã upload và dòng **✓ Không có lỗi** (vẫn có Copy ảnh / Tải ảnh), không có nhận xét.
    - Nếu có tên học sinh và còn lỗi cần sửa, tên được ghi trong khung đỏ ở chỗ trống trên ảnh (không đè lên chữ; ảnh kín chữ thì thêm dải trắng phía trên). Bỏ tick **Ghi tên lên ảnh** nếu không muốn.
    - Bấm **Copy ảnh đã sửa** rồi dán vào Zalo bằng Ctrl+V, hoặc bấm **Tải ảnh**.
 5. **Đáp án:** chọn lớp ở ô "Lớp", bấm **✎ Sửa đáp án**, dán đáp án video và/hoặc ngữ pháp mới nhất rồi bấm **Lưu đáp án**. Mỗi lớp chỉ giữ đáp án mới nhất. Đáp án ngữ pháp có thể chỉ ghi một phần, ví dụ `1. goes  2. an`.
