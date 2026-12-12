@@ -1,4 +1,4 @@
-"""SQLite: đáp án theo lớp (lưu lâu dài) + kết quả chấm (cache, tự xoá sau RETENTION_DAYS ngày)."""
+"""SQLite: đáp án theo lớp (lưu lâu dài; danh sách lớp + học sinh ở classes_store/JSON) + kết quả chấm (cache, tự xoá sau RETENTION_DAYS ngày)."""
 import hashlib
 import json
 import os
@@ -8,6 +8,8 @@ import sqlite3
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+
+from . import classes_store
 
 DATA_DIR = Path(os.getenv("DATA_DIR", "data"))
 DB_PATH = DATA_DIR / "grader.db"
@@ -31,12 +33,10 @@ DEFAULT_CLASSES = ["k1.1", "k2.1", "k2.2", "k3.1", "k3.2", "k4.1", "k4.2", "k5",
 ANSWER_FIELD = {"speaking": "speaking_answer", "grammar": "grammar_answer"}
 
 SCHEMA = """
-CREATE TABLE IF NOT EXISTS classes (
-    id INTEGER PRIMARY KEY,
-    name TEXT NOT NULL UNIQUE,
+CREATE TABLE IF NOT EXISTS class_answers (  -- đáp án mới nhất của mỗi lớp (chỉ máy này); lớp + học sinh ở classes_store (JSON)
+    name TEXT PRIMARY KEY COLLATE NOCASE,     -- tên lớp
     speaking_answer TEXT NOT NULL DEFAULT '',
     grammar_answer TEXT NOT NULL DEFAULT '',
-    students TEXT NOT NULL DEFAULT '',       -- danh sách học sinh, mỗi dòng một tên
     updated_at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS results (
@@ -144,13 +144,30 @@ def init() -> None:
             con.execute("ALTER TABLE results ADD COLUMN provider TEXT NOT NULL DEFAULT 'gemini'")
         if "latency_ms" not in cols:
             con.execute("ALTER TABLE results ADD COLUMN latency_ms INTEGER")
-        if "students" not in {r[1] for r in con.execute("PRAGMA table_info(classes)")}:
-            con.execute("ALTER TABLE classes ADD COLUMN students TEXT NOT NULL DEFAULT ''")
         con.executemany("INSERT OR IGNORE INTO prices(model, provider, input_per_m, output_per_m, audio_per_m, note, "
                         "updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)", [(*p, _iso(_now())) for p in DEFAULT_PRICES])
-        if con.execute("SELECT COUNT(*) FROM classes").fetchone()[0] == 0:
-            con.executemany("INSERT INTO classes(name, updated_at) VALUES (?, ?)",
-                            [(n, _iso(_now())) for n in DEFAULT_CLASSES])
+        _migrate_classes(con)
+
+
+def _migrate_classes(con) -> None:
+    """DB cũ có bảng classes: xuất lớp + học sinh ra JSON (nếu chưa có file), chép đáp án sang class_answers,
+    lưu thêm một bản sao đầy đủ trong DATA_DIR, rồi xoá bảng. Chưa có gì cả thì tạo file JSON với các lớp mặc định."""
+    has_table = con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='classes'").fetchone()
+    if not has_table:
+        if not classes_store.exists():
+            classes_store.write_all([{"name": n} for n in DEFAULT_CLASSES])
+        return
+    rows = [dict(r) for r in con.execute("SELECT * FROM classes")]
+    backup = DATA_DIR / f"classes-backup-{_now().strftime('%Y%m%d-%H%M%S')}.json"
+    backup.write_text(json.dumps(rows, ensure_ascii=False, indent=2), encoding="utf-8")
+    if not classes_store.exists():
+        classes_store.write_all([{"name": r["name"], "students": r.get("students") or ""} for r in rows]
+                                or [{"name": n} for n in DEFAULT_CLASSES])
+    con.executemany(
+        "INSERT OR IGNORE INTO class_answers(name, speaking_answer, grammar_answer, updated_at) VALUES (?, ?, ?, ?)",
+        [(r["name"], r["speaking_answer"], r["grammar_answer"], r["updated_at"]) for r in rows
+         if (r["speaking_answer"] or "").strip() or (r["grammar_answer"] or "").strip()])
+    con.execute("DROP TABLE classes")
 
 
 def sha256(data: bytes | str) -> str:
@@ -164,39 +181,40 @@ def answer_hash(answer: str) -> str:
     return sha256(answer) if answer else ""
 
 
-# ---------- lớp + đáp án ----------
-def list_classes() -> list[dict]:
+# ---------- lớp (JSON, classes_store) + đáp án (DB) ----------
+# Lớp trả về cho API/service: {"id": tên lớp, "name", "students": "mỗi dòng một tên", "speaking_answer", "grammar_answer", "updated_at"}
+def _answers() -> dict[str, dict]:
     with _conn() as con:
-        rows = con.execute("SELECT * FROM classes").fetchall()
-    # sắp xếp tự nhiên: k2.1 < k10
-    def key(r):
-        return [int(p) if p.isdigit() else p for p in re.split(r"(\d+)", r["name"].lower())]
-    return [dict(r) for r in sorted(rows, key=key)]
+        return {r["name"].lower(): dict(r) for r in con.execute("SELECT * FROM class_answers")}
+
+
+def _merge(c: dict, ans: dict | None) -> dict:
+    ans = ans or {}
+    return {"id": c["name"], "name": c["name"], "students": "\n".join(c["students"]),
+            "speaking_answer": ans.get("speaking_answer", ""), "grammar_answer": ans.get("grammar_answer", ""),
+            "updated_at": ans.get("updated_at", "")}
+
+
+def list_classes() -> list[dict]:
+    ans = _answers()
+    return [_merge(c, ans.get(c["name"].lower())) for c in classes_store.list_classes()]
 
 
 def get_class_by_name(name: str) -> dict | None:
+    c = classes_store.get(name or "")
+    if not c:
+        return None
     with _conn() as con:
-        r = con.execute("SELECT * FROM classes WHERE lower(name) = lower(?)", (name.strip(),)).fetchone()
-    return dict(r) if r else None
+        r = con.execute("SELECT * FROM class_answers WHERE name = ?", (c["name"],)).fetchone()
+    return _merge(c, dict(r) if r else None)
 
 
-def get_class(class_id: int) -> dict | None:
-    with _conn() as con:
-        r = con.execute("SELECT * FROM classes WHERE id = ?", (class_id,)).fetchone()
-    return dict(r) if r else None
+get_class = get_class_by_name   # tên lớp chính là ID
 
 
 def create_class(name: str) -> dict:
-    name = name.strip()
-    if not name:
-        raise ValueError("Tên lớp không được để trống.")
-    try:
-        with _conn() as con:
-            cur = con.execute("INSERT INTO classes(name, updated_at) VALUES (?, ?)", (name, _iso(_now())))
-            new_id = cur.lastrowid
-    except sqlite3.IntegrityError:
-        raise ValueError(f"Lớp {name} đã tồn tại.")
-    return get_class(new_id)
+    c = classes_store.create(name)
+    return get_class_by_name(c["name"])
 
 
 def fold(s: str) -> str:
@@ -206,51 +224,50 @@ def fold(s: str) -> str:
     return " ".join(re.sub(r"[\W_]+", " ", s).split())
 
 
-def normalize_students(text: str) -> str:
-    """Mỗi dòng một tên: bỏ dòng trống, khoảng trắng thừa, tên trùng (không phân biệt hoa thường)."""
-    out, seen = [], set()
-    for line in (text or "").splitlines():
-        name = " ".join(line.split())
-        if name and name.lower() not in seen:
-            seen.add(name.lower())
-            out.append(name)
-    return "\n".join(out)
-
-
 def match_student(name: str, class_name: str) -> str:
-    """Đổi tên lấy từ tên file ("bao_anh" -> "Bảo Anh") nếu khớp đúng MỘT học sinh của lớp khi bỏ dấu."""
+    """Đổi tên lấy từ tên file sang nickname trong danh sách lớp nếu khớp đúng MỘT học sinh khi bỏ dấu:
+    "bin" hoặc "bin_nguyen" (từ đầu tiên) -> "Bin"."""
     if not name or not class_name:
         return name
-    cls = get_class_by_name(class_name)
+    cls = classes_store.get(class_name)
     if not cls:
         return name
-    hits = [s for s in cls.get("students", "").splitlines() if s and fold(s) == fold(name)]
+    f = fold(name)
+    first = f.split(" ")[0] if f else ""
+    hits = [s for s in cls["students"] if fold(s) == f] or [s for s in cls["students"] if fold(s) == first]
     return hits[0] if len(hits) == 1 else name
 
 
-def update_class(class_id: int, **fields) -> dict | None:
-    allowed = {k: v for k, v in fields.items()
-               if k in ("name", "speaking_answer", "grammar_answer", "students") and v is not None}
-    if "students" in allowed:
-        allowed["students"] = normalize_students(allowed["students"])
-    if "name" in allowed:
-        allowed["name"] = allowed["name"].strip()
-        if not allowed["name"]:
-            raise ValueError("Tên lớp không được để trống.")
-    if allowed:
-        sets = ", ".join(f"{k} = ?" for k in allowed)
-        try:
-            with _conn() as con:
-                con.execute(f"UPDATE classes SET {sets}, updated_at = ? WHERE id = ?",
-                            (*allowed.values(), _iso(_now()), class_id))
-        except sqlite3.IntegrityError:
-            raise ValueError(f"Lớp {allowed['name']} đã tồn tại.")
-    return get_class(class_id)
+def update_class(class_name: str, **fields) -> dict | None:
+    """Sửa lớp theo tên. name (tên mới) / students -> file JSON; speaking_answer / grammar_answer -> DB."""
+    cur = classes_store.get(class_name or "")
+    if not cur:
+        return None
+    if fields.get("students") is not None:
+        classes_store.set_students(cur["name"], fields["students"])
+    new_name = fields.get("name")
+    if new_name is not None and " ".join(new_name.split()) != cur["name"]:
+        renamed = classes_store.rename(cur["name"], new_name)
+        with _conn() as con:
+            con.execute("DELETE FROM class_answers WHERE name = ? AND name != ?", (renamed["name"], cur["name"]))
+            con.execute("UPDATE class_answers SET name = ? WHERE name = ?", (renamed["name"], cur["name"]))
+        cur = renamed
+    answers = {k: fields[k] for k in ("speaking_answer", "grammar_answer") if fields.get(k) is not None}
+    if answers:
+        with _conn() as con:
+            con.execute("INSERT OR IGNORE INTO class_answers(name, updated_at) VALUES (?, ?)", (cur["name"], _iso(_now())))
+            sets = ", ".join(f"{k} = ?" for k in answers)
+            con.execute(f"UPDATE class_answers SET {sets}, updated_at = ? WHERE name = ?",
+                        (*answers.values(), _iso(_now()), cur["name"]))
+    return get_class_by_name(cur["name"])
 
 
-def delete_class(class_id: int) -> bool:
+def delete_class(name: str) -> bool:
+    if not classes_store.delete(name or ""):
+        return False
     with _conn() as con:
-        return con.execute("DELETE FROM classes WHERE id = ?", (class_id,)).rowcount > 0
+        con.execute("DELETE FROM class_answers WHERE name = ?", (name.strip(),))
+    return True
 
 
 # ---------- kết quả chấm ----------

@@ -1,0 +1,185 @@
+{
+  "version": 1,
+  "classes": [
+    {
+      "name": "k1.1",
+      "students": [
+        "Sun",
+        "Spider",
+        "Sam",
+        "Diamond",
+        "Lamp",
+        "Gavin",
+        "Mango",
+        "Lemon",
+        "Bear",
+        "Hugo",
+        "Seven",
+        "Cindy",
+        "Sunday",
+        "Hero",
+        "Lyly"
+      ]
+    },
+    {
+      "name": "k2.1",
+      "students": [
+        "Moon",
+        "Ken",
+        "Cherry",
+        "Brian",
+        "Bon",
+        "Pony",
+        "Pear",
+        "Jane",
+        "Linda",
+        "Bo",
+        "Tracy",
+        "Amy",
+        "Snowy",
+        "Panda",
+        "Rumi"
+      ]
+    },
+    {
+      "name": "k2.2",
+      "students": [
+        "Mia",
+        "Cheetah",
+        "Nova",
+        "Pink",
+        "Ready",
+        "River",
+        "Bảo",
+        "Nhật",
+        "Star",
+        "Sue",
+        "Johny",
+        "Hippo"
+      ]
+    },
+    {
+      "name": "k3.1",
+      "students": [
+        "Lucy",
+        "Rio",
+        "July",
+        "May",
+        "Tim",
+        "Tent",
+        "Nami",
+        "Sury",
+        "Apple"
+      ]
+    },
+    {
+      "name": "k3.2",
+      "students": [
+        "Tom",
+        "Sunny",
+        "Sam",
+        "Mina",
+        "Curly",
+        "Leo",
+        "James",
+        "Olive",
+        "Kiwi",
+        "White",
+        "Jim",
+        "Jerry",
+        "Jen"
+      ]
+    },
+    {
+      "name": "k4.1",
+      "students": [
+        "Conan",
+        "Blue",
+        "Mi",
+        "Ivy",
+        "Annie",
+        "Mixue",
+        "Flavor",
+        "Orange",
+        "Nancy",
+        "Lumia",
+        "Cami"
+      ]
+    },
+    {
+      "name": "k4.2",
+      "students": [
+        "Cara",
+        "Tina",
+        "Leaf",
+        "Wind",
+        "Smart",
+        "Bunny",
+        "Jimmy",
+        "Liam",
+        "James",
+        "Brandy",
+        "Wibu",
+        "Ceri"
+      ]
+    },
+    {
+      "name": "k5",
+      "students": [
+        "Jason",
+        "Nick",
+        "Mary",
+        "Candy",
+        "Sky",
+        "Tony",
+        "Human",
+        "Chili",
+        "Dragon",
+        "Sugar",
+        "Dan",
+        "Tony4"
+      ]
+    },
+    {
+      "name": "k6.1",
+      "students": [
+        "Tessa",
+        "Suka",
+        "Anthony",
+        "Martin",
+        "Sarah",
+        "Kelly",
+        "Hana"
+      ]
+    },
+    {
+      "name": "k6.2",
+      "students": [
+        "Rolex",
+        "Mark",
+        "Jam",
+        "Happy",
+        "Vicky",
+        "Tommy",
+        "Lily",
+        "Albert"
+      ]
+    },
+    {
+      "name": "k7",
+      "students": [
+        "Lion",
+        "Simon",
+        "Ice",
+        "Cake",
+        "Paul",
+        "Henry",
+        "Julie",
+        "Ivan",
+        "Bill",
+        "James",
+        "Phúc"
+      ]
+    }
+  ]
+}

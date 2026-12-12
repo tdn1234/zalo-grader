@@ -164,7 +164,7 @@
       </div>
       <div>
         <div class="muted" style="margin-bottom:6px" id="stuTitle"></div>
-        <textarea id="stuList" placeholder="Mỗi dòng một tên học sinh, ví dụ:&#10;Nguyễn Bảo Anh&#10;Trần Minh Khôi"></textarea>
+        <textarea id="stuList" placeholder="Mỗi dòng một học sinh, chỉ lưu từ đầu tiên (nickname), ví dụ:&#10;Bin&#10;Tôm&#10;Na"></textarea>
         <div class="row"><button class="primary" id="stuSave">Lưu danh sách</button><span class="muted" id="stuInfo"></span></div>
       </div>
     </div>
@@ -302,12 +302,13 @@ $('#clear').addEventListener('click', () => {
 // ---------- lớp + đáp án ----------
 const curClass = () => classes.find(c => String(c.id) === String(lastClass));
 const classById = id => classes.find(c => String(c.id) === String(id));
+const classUrl = c => '/api/classes/' + encodeURIComponent(c.id);   // id = tên lớp
 function classOptions(selected) {
   return '<option value="">— Không chọn lớp —</option>' +
-    classes.map(c => `<option value="${c.id}" ${String(c.id) === String(selected) ? 'selected' : ''}>${esc(c.name)}</option>`).join('');
+    classes.map(c => `<option value="${esc(c.id)}" ${String(c.id) === String(selected) ? 'selected' : ''}>${esc(c.name)}</option>`).join('');
 }
 
-async function loadClasses() {
+async function loadClasses(renamed = null) {   // renamed = { from, to }: giữ lựa chọn trên card khi đổi tên lớp
   try { classes = await api('/api/classes'); }
   catch (e) { toast('Không tải được danh sách lớp: ' + e.message); return; }
   if (lastClass && !curClass()) setLastClass('');
@@ -315,7 +316,7 @@ async function loadClasses() {
   const h = $('#hClass'), hv = h.value;
   h.innerHTML = '<option value="">Tất cả lớp</option>' + classes.map(c => `<option>${esc(c.name)}</option>`).join('');
   h.value = hv;
-  $$('select.card-cls:not([disabled])').forEach(s => { const v = s.value; s.innerHTML = classOptions(v); });
+  $$('select.card-cls:not([disabled])').forEach(s => { const v = renamed && s.value === renamed.from ? renamed.to : s.value; s.innerHTML = classOptions(v); });
   fillAnswerPanel();
   renderClsMgr();
 }
@@ -333,7 +334,7 @@ function fillAnswerPanel() {
   $('#ansGrammar').value = c ? c.grammar_answer : '';
   ansDirty = false;
   for (const id of ['#ansSpeaking', '#ansGrammar', '#ansSave']) $(id).disabled = !c;
-  $('#ansUpdated').textContent = c ? `Cập nhật lần cuối: ${fmtDate(c.updated_at)}` : 'Chọn một lớp để nhập đáp án.';
+  $('#ansUpdated').textContent = c ? (c.updated_at ? `Cập nhật lần cuối: ${fmtDate(c.updated_at)}` : 'Lớp này chưa có đáp án.') : 'Chọn một lớp để nhập đáp án.';
   $('#ansInfo').textContent = c
     ? `Đáp án: video ${c.speaking_answer.trim() ? '✓ có' : '— chưa có'} · ngữ pháp ${c.grammar_answer.trim() ? '✓ có' : '— chưa có'}`
     : 'Không chọn lớp: Gemini tự chấm, không dùng đáp án';
@@ -352,7 +353,7 @@ $('#ansSpeaking').oninput = $('#ansGrammar').oninput = () => { ansDirty = true; 
 $('#ansSave').onclick = async () => {
   const c = curClass(); if (!c) return;
   try {
-    const upd = await api(`/api/classes/${c.id}`, sendJson('PUT', { speaking_answer: $('#ansSpeaking').value, grammar_answer: $('#ansGrammar').value }));
+    const upd = await api(classUrl(c), sendJson('PUT', { speaking_answer: $('#ansSpeaking').value, grammar_answer: $('#ansGrammar').value }));
     Object.assign(c, upd);
     fillAnswerPanel();
     toast(`Đã lưu đáp án lớp ${c.name}`);
@@ -366,12 +367,12 @@ const confirmStuDiscard = () => !stuDirty || confirm('Danh sách học sinh chư
 
 function renderClsMgr() {
   if (!classes.some(c => String(c.id) === mgrClass)) { mgrClass = curClass() ? String(lastClass) : String(classes[0]?.id || ''); stuDirty = false; }
-  $('#clsList').innerHTML = classes.length ? classes.map(c => `<div class="cls-item ${String(c.id) === mgrClass ? 'sel' : ''}" data-id="${c.id}">
+  $('#clsList').innerHTML = classes.length ? classes.map(c => `<div class="cls-item ${String(c.id) === mgrClass ? 'sel' : ''}" data-id="${esc(c.id)}">
       <span class="nm">${esc(c.name)}</span><span class="cnt">${studentsOf(c).length} HS</span>
       <button class="ren" title="Đổi tên lớp">✎</button><button class="del" title="Xoá lớp">🗑</button></div>`).join('')
     : '<div class="cls-item muted">Chưa có lớp nào</div>';
   const c = classes.find(c => String(c.id) === mgrClass);
-  $('#stuTitle').innerHTML = c ? `Học sinh lớp <b>${esc(c.name)}</b> (mỗi dòng một tên)` : 'Thêm một lớp để nhập danh sách học sinh';
+  $('#stuTitle').innerHTML = c ? `Học sinh lớp <b>${esc(c.name)}</b> (mỗi dòng một học sinh, chỉ lưu từ đầu tiên)` : 'Thêm một lớp để nhập danh sách học sinh';
   if (!stuDirty) $('#stuList').value = studentsOf(c).join('\n');
   $('#stuList').disabled = $('#stuSave').disabled = !c;
   $('#stuInfo').textContent = c ? `${studentsOf(c).length} học sinh` : '';
@@ -387,7 +388,7 @@ $('#clsList').onclick = async e => {
     const n = studentsOf(c).length;
     if (!confirm(`Xoá lớp ${c.name} cùng đáp án${n ? ` và danh sách ${n} học sinh` : ''}? Lịch sử chấm cũ vẫn được giữ.`)) return;
     try {
-      await api(`/api/classes/${c.id}`, { method: 'DELETE' });
+      await api(classUrl(c), { method: 'DELETE' });
       if (String(c.id) === mgrClass) stuDirty = false;
       await loadClasses(); toast(`Đã xoá lớp ${c.name}`);
     } catch (err) { toast(err.message); }
@@ -401,7 +402,14 @@ $('#clsList').onclick = async e => {
       if (finished) return; finished = true;
       const name = input.value.trim();
       if (save && name && name !== c.name) {
-        try { await api(`/api/classes/${c.id}`, sendJson('PUT', { name })); toast('Đã đổi tên lớp thành ' + name); }
+        try {
+          const upd = await api(classUrl(c), sendJson('PUT', { name }));
+          if (String(c.id) === mgrClass) mgrClass = String(upd.id);
+          if (String(c.id) === lastClass) { lastClass = String(upd.id); LS.set('lastClass', lastClass); }
+          toast('Đã đổi tên lớp thành ' + upd.name);
+          await loadClasses({ from: String(c.id), to: String(upd.id) });
+          return;
+        }
         catch (err) { toast(err.message); }
       }
       await loadClasses();
@@ -428,7 +436,7 @@ $('#clsAddForm').onsubmit = async e => {
 };
 
 async function saveStudents(c, text) {
-  const upd = await api(`/api/classes/${c.id}`, sendJson('PUT', { students: text }));
+  const upd = await api(classUrl(c), sendJson('PUT', { students: text }));
   Object.assign(c, upd);
   return upd;
 }
@@ -439,63 +447,92 @@ $('#stuSave').onclick = async () => {
 };
 
 // ---------- gợi ý tên học sinh khi gõ ----------
-// Gắn cho ô "Học sinh" ở thanh trên và ô tên trên mọi card; gợi ý theo lớp của ô đó (không chọn lớp: tất cả lớp).
+// Ô "Học sinh" ở thanh trên và ô tên trên card kéo thả: gợi ý học sinh MỌI lớp (lớp đang chọn lên đầu, kèm tên lớp);
+// chọn một tên thì lớp tự đổi theo học sinh đó (đáp án nạp lại, mọi card kéo thả đổi theo).
+// Card thư mục/lịch sử: chỉ gợi ý theo lớp của card (lớp của card cố định).
 const acBox = document.createElement('div');
 acBox.id = 'acBox'; acBox.hidden = true; document.body.append(acBox);
 let acInput = null, acItems = [], acIdx = -1;
 const isStudentInput = el => el && (el.id === 'stuInp' || el.classList?.contains('student'));
+// ô tên đi cùng lớp chung (thanh trên + card kéo thả) -> được tự đổi lớp theo học sinh
+const isSharedInput = el => el.id === 'stuInp' || el.closest('.card')?._source === 'upload';
 
 function classForInput(input) {
   const card = input.closest('.card');
   if (!card) return curClass() || null;
   const sel = $('.card-cls', card);
   if (!sel) return null;
-  if (sel.value && /^\d+$/.test(sel.value)) return classes.find(c => String(c.id) === sel.value) || null;
+  if (!sel.disabled) return classById(sel.value) || null;
   const nm = (sel.selectedOptions[0]?.textContent || '').trim().toLowerCase();
   return classes.find(c => c.name.toLowerCase() === nm) || null;
 }
 
-function acMatches(q, cls) {
-  const pool = cls ? studentsOf(cls).map(n => ({ name: n }))
-    : classes.flatMap(c => studentsOf(c).map(n => ({ name: n, cls: c.name })));
+function acMatches(q, cls, all) {
+  const pool = (all || !cls) ? classes.flatMap(c => studentsOf(c).map(n => ({ name: n, cls: c, label: true })))
+    : studentsOf(cls).map(n => ({ name: n, cls, label: false }));
   const fq = fold(q), toks = fq.split(' ').filter(Boolean);
   const hits = pool.filter(p => { const words = fold(p.name).split(' '); return toks.every(t => words.some(w => w.startsWith(t))); });
-  hits.sort((a, b) => (fold(b.name).startsWith(fq) - fold(a.name).startsWith(fq)) || a.name.localeCompare(b.name, 'vi'));
-  return { hits: fq ? hits.slice(0, 8) : hits, exact: pool.some(p => fold(p.name) === fq) };
+  hits.sort((a, b) => ((b.cls === cls) - (a.cls === cls)) || (fold(b.name).startsWith(fq) - fold(a.name).startsWith(fq))
+    || a.name.localeCompare(b.name, 'vi') || a.cls.name.localeCompare(b.cls.name, 'vi', { numeric: true }));
+  return { hits: fq ? hits.slice(0, 8) : hits, exact: pool.some(p => fold(p.name) === fq && (!cls || p.cls === cls)) };
 }
 
 function acShow(input) {
   acInput = input;
   const cls = classForInput(input), q = input.value.trim();
-  const { hits, exact } = acMatches(q, cls);
+  const { hits, exact } = acMatches(q, cls, isSharedInput(input));
   acItems = hits.map(h => ({ type: 'pick', ...h }));
   if (q && cls && !exact) acItems.push({ type: 'add', name: q, cls });
-  if (!acItems.length || (hits.length === 1 && hits[0].name === q && !acItems.some(i => i.type === 'add'))) { acHide(); return; }
+  if (!acItems.length || (hits.length === 1 && hits[0].name === q && hits[0].cls === cls && !acItems.some(i => i.type === 'add'))) { acHide(); return; }
   acIdx = q && hits.length ? 0 : -1;
   acBox.innerHTML = acItems.map((it, i) => it.type === 'add'
-    ? `<div class="add" data-i="${i}">+ Thêm "${esc(it.name)}" vào lớp ${esc(it.cls.name)}</div>`
-    : `<div data-i="${i}" class="${i === acIdx ? 'act' : ''}">${esc(it.name)}${it.cls ? `<span class="cl">${esc(it.cls)}</span>` : ''}</div>`).join('');
+    ? `<div class="add" data-i="${i}">+ Thêm "${esc(it.name.split(/\s+/)[0])}" vào lớp ${esc(it.cls.name)}</div>`
+    : `<div data-i="${i}" class="${i === acIdx ? 'act' : ''}">${esc(it.name)}${it.label ? `<span class="cl">${esc(it.cls.name)}</span>` : ''}</div>`).join('');
   const r = input.getBoundingClientRect();
   Object.assign(acBox.style, { left: (r.left + scrollX) + 'px', top: (r.bottom + scrollY + 2) + 'px', minWidth: r.width + 'px' });
   acBox.hidden = false;
 }
 function acHide() { acBox.hidden = true; acItems = []; acIdx = -1; }
 
+// Ô tên dùng chung: chọn lớp theo học sinh (nếu khác lớp đang chọn). Trả về false nếu giáo viên giữ đáp án đang sửa.
+function selectClassOf(cls) {
+  if (!cls || String(cls.id) === lastClass) return true;
+  if (!confirmDiscard()) return false;
+  syncClass(cls.id);
+  return true;
+}
+
 async function acChoose(i) {
   const it = acItems[i], input = acInput; if (!it || !input) return;
   if (it.type === 'add') {
     try {
+      const before = new Set(studentsOf(it.cls).map(n => n.toLowerCase()));
       await saveStudents(it.cls, [...studentsOf(it.cls), it.name].join('\n'));
+      const added = studentsOf(it.cls).find(n => !before.has(n.toLowerCase())) || it.name;
       if (String(it.cls.id) === mgrClass) stuDirty = false;
-      renderClsMgr(); toast(`Đã thêm ${it.name} vào lớp ${it.cls.name}`);
+      renderClsMgr(); toast(`Đã thêm ${added} vào lớp ${it.cls.name}`);
+      input.value = input._acPicked = added;                      // tên lưu trong lớp là nickname (từ đầu tiên)
+      input.dispatchEvent(new Event('input', { bubbles: true }));
     } catch (err) { toast(err.message); }
     acHide(); return;
   }
-  input.value = it.name;
+  input.value = input._acPicked = it.name;
   input.dispatchEvent(new Event('input', { bubbles: true }));   // để đồng bộ các card như khi gõ
   acHide();
+  if (isSharedInput(input)) selectClassOf(it.cls);
 }
 
+// Gõ tay đủ tên rồi rời ô / Enter: tên chỉ có ở đúng 1 lớp (và không có ở lớp đang chọn) -> tự chọn lớp đó
+document.addEventListener('change', e => {
+  const input = e.target;
+  if (!isStudentInput(input) || !isSharedInput(input)) return;
+  if (input.value === input._acPicked) return;    // tên vừa chọn từ gợi ý: lớp đã xử lý lúc chọn, không đè lựa chọn lớp sau đó
+  const f = fold(input.value); if (!f) return;
+  const has = c => studentsOf(c).some(n => fold(n) === f);
+  if (curClass() && has(curClass())) return;
+  const owners = classes.filter(has);
+  if (owners.length === 1) selectClassOf(owners[0]);
+});
 document.addEventListener('focusin', e => { if (isStudentInput(e.target)) acShow(e.target); });
 document.addEventListener('input', e => { if (isStudentInput(e.target) && e.isTrusted) acShow(e.target); });
 document.addEventListener('focusout', e => { if (e.target === acInput) setTimeout(() => { if (document.activeElement !== acInput) acHide(); }, 120); });
@@ -1036,6 +1073,8 @@ pollInbox();
 // Chỉ hỏi server khi đang quét hoặc còn bài đang chấm dở; đang dừng thì không làm gì
 setInterval(() => { if (!document.hidden && (ibRunning || ibBusy)) pollInbox(); }, 5000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) pollInbox(); });
+// classes.json có thể vừa đổi (git pull): nạp lại danh sách lớp khi quay lại tab, trừ khi đang sửa đáp án dở
+document.addEventListener('visibilitychange', () => { if (!document.hidden && !ansDirty) loadClasses(); });
 
 // ---------- trạng thái model ----------
 const hhmm = iso => iso ? new Date(iso).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' }) : '';

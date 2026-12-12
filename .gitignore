@@ -5,3 +5,5 @@ __pycache__/
 .pytest_cache/
 data/
 bai-nop/
+# file tạm khi app ghi lop-hoc/classes.json
+lop-hoc/.classes-*.tmp

@@ -12,6 +12,7 @@ from pathlib import Path
 os.environ["MOCK_GEMINI"] = "1"
 os.environ["DATA_DIR"] = tempfile.mkdtemp(prefix="grader-test-")  # DB riêng cho test
 os.environ["INBOX_DIR"] = tempfile.mkdtemp(prefix="grader-inbox-")
+os.environ["CLASSES_FILE"] = str(Path(tempfile.mkdtemp(prefix="grader-classes-")) / "classes.json")  # không đụng lop-hoc/ thật
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from fastapi.testclient import TestClient  # noqa: E402
@@ -84,10 +85,19 @@ def test_classes_seeded_and_crud():
     r = client.post("/api/classes", json={"name": "k9"})
     assert r.status_code == 200, r.text
     assert client.post("/api/classes", json={"name": "k9"}).status_code == 400
-    cid = r.json()["id"]
-    assert client.put(f"/api/classes/{cid}", json={"name": "k9.1"}).json()["name"] == "k9.1"
-    assert client.delete(f"/api/classes/{cid}").status_code == 200
-    assert client.delete(f"/api/classes/{cid}").status_code == 404
+    assert r.json()["id"] == "k9"                                               # tên lớp là ID
+    assert client.post("/api/classes", json={"name": "K9"}).status_code == 400   # không phân biệt hoa thường
+    assert client.post("/api/classes", json={"name": "a/b"}).status_code == 400  # tên lớp cũng là tên thư mục
+    client.put("/api/classes/k9", json={"grammar_answer": "1. a", "students": "Bin"})
+    r = client.put("/api/classes/k9", json={"name": "k9.1"}).json()
+    assert r["id"] == r["name"] == "k9.1" and r["grammar_answer"] == "1. a" and r["students"] == "Bin"  # đáp án đi theo tên mới
+    assert client.put("/api/classes/k9", json={"name": "x"}).status_code == 404
+    assert client.delete("/api/classes/k9").status_code == 404
+    assert client.delete("/api/classes/K9.1").status_code == 200
+    assert client.delete("/api/classes/k9.1").status_code == 404
+    client.post("/api/classes", json={"name": "k9.1"})                          # tạo lại: không còn đáp án cũ
+    assert _class("k9.1")["grammar_answer"] == ""
+    client.delete("/api/classes/k9.1")
 
 
 def test_cache_and_answers():
@@ -584,51 +594,90 @@ def test_provider_switch_cache_and_stats():
 
 
 def test_db_migration_old_results_table():
+    import json
     import sqlite3
 
-    from app import db
+    from app import classes_store, db
 
-    old_path = db.DB_PATH
-    tmp = Path(tempfile.mkdtemp()) / "old.db"
+    old_path, old_file = db.DB_PATH, classes_store.CLASSES_FILE
+    tmpdir = Path(tempfile.mkdtemp())
+    tmp = tmpdir / "old.db"
     con = sqlite3.connect(tmp)
     con.execute("CREATE TABLE results (id INTEGER PRIMARY KEY, kind TEXT NOT NULL, file_hash TEXT NOT NULL, "
                 "answer_hash TEXT NOT NULL, class_name TEXT NOT NULL DEFAULT '', student TEXT NOT NULL DEFAULT '', "
                 "filename TEXT NOT NULL DEFAULT '', answer TEXT NOT NULL DEFAULT '', result TEXT NOT NULL, edits TEXT, "
                 "image BLOB, usage TEXT, created_at TEXT NOT NULL)")
     con.execute("CREATE TABLE classes (id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE, speaking_answer TEXT NOT NULL "
-                "DEFAULT '', grammar_answer TEXT NOT NULL DEFAULT '', updated_at TEXT NOT NULL)")
-    con.execute("INSERT INTO classes(name, updated_at) VALUES ('k9', '2026-01-01')")
+                "DEFAULT '', grammar_answer TEXT NOT NULL DEFAULT '', students TEXT NOT NULL DEFAULT '', updated_at TEXT NOT NULL)")
+    con.execute("INSERT INTO classes(name, grammar_answer, students, updated_at) VALUES "
+                "('k9', '1. goes', 'Bin Nguyễn\nTôm Trần\nbin lê', '2026-01-01')")
+    con.execute("INSERT INTO classes(name, updated_at) VALUES ('k10', '2026-01-01')")
     con.execute("INSERT INTO results(kind, file_hash, answer_hash, result, created_at) VALUES "
                 "('grammar', 'h', '', '{}', '2099-01-01T00:00:00Z')")
     con.commit(); con.close()
     try:
         db.DB_PATH = tmp
+        classes_store.CLASSES_FILE = tmpdir / "lop-hoc" / "classes.json"
         db.init()
         assert db.find_cached("grammar", "h", "", "gemini")["provider"] == "gemini"
         assert db.find_cached("grammar", "h", "", "alibaba") is None
-        assert db.get_class_by_name("k9")["students"] == ""                      # cột students được thêm
+        data = json.loads(classes_store.CLASSES_FILE.read_text(encoding="utf-8"))
+        assert data == {"version": 1, "classes": [{"name": "k9", "students": ["Bin", "Tôm"]},   # chỉ giữ từ đầu tiên, trùng thì bỏ
+                                                  {"name": "k10", "students": []}]}
+        assert db.get_class_by_name("K9")["grammar_answer"] == "1. goes"       # đáp án chép sang class_answers
+        con = sqlite3.connect(tmp)
+        assert not con.execute("SELECT 1 FROM sqlite_master WHERE name='classes'").fetchone()   # bảng cũ đã xoá
+        con.close()
+        backup = list(Path(db.DATA_DIR).glob("classes-backup-*.json"))
+        assert backup and "Bin Nguyễn" in backup[-1].read_text(encoding="utf-8")                # bản sao đầy đủ
+        db.init()                                                               # chạy lại: không đổi gì
+        assert json.loads(classes_store.CLASSES_FILE.read_text(encoding="utf-8")) == data
     finally:
-        db.DB_PATH = old_path
+        db.DB_PATH, classes_store.CLASSES_FILE = old_path, old_file
 
 
-def test_class_students_and_name_matching():
-    from app import db
+def test_classes_json_file():
+    import json
 
+    from app import classes_store, db
+
+    path = classes_store.CLASSES_FILE
     c = client.post("/api/classes", json={"name": "k9.9"}).json()
-    r = client.put(f"/api/classes/{c['id']}", json={"students": "  Nguyễn  Bảo Anh \n\nTrần Minh Khôi\nnguyễn bảo anh\n Lê Đức "})
-    assert r.status_code == 200 and r.json()["students"] == "Nguyễn Bảo Anh\nTrần Minh Khôi\nLê Đức"
-    assert next(x for x in client.get("/api/classes").json() if x["id"] == c["id"])["students"].count("\n") == 2
-    # đổi tên lớp không làm mất danh sách
-    assert client.put(f"/api/classes/{c['id']}", json={"name": "k9.8"}).json()["students"].startswith("Nguyễn")
+    r = client.put(f"/api/classes/{c['id']}", json={"students": "  Bin  Nguyễn \n\n1. Tôm Trần\n- Na,\nBin  Nguyễn"})
+    assert r.status_code == 200 and r.json()["students"] == "Bin\nTôm\nNa"
+    r = client.put(f"/api/classes/{c['id']}", json={"students": "Bin Nguyễn\nBin Lê"})
+    assert r.status_code == 400 and "Trùng" in r.json()["detail"]                # rút gọn ra trùng tên -> báo lỗi
+    data = json.loads(path.read_text(encoding="utf-8"))
+    assert {"name": "k9.9", "students": ["Bin", "Tôm", "Na"]} in data["classes"] and data["version"] == 1
+    assert "speaking_answer" not in path.read_text(encoding="utf-8")            # đáp án không nằm trong JSON
+    names = [x["name"] for x in data["classes"]]
+    assert names == sorted(names, key=classes_store.natural_key)                 # sắp xếp ổn định cho git diff
+
+    # file đổi từ bên ngoài (git pull) -> nạp lại, THAY THẾ toàn bộ
+    time.sleep(0.01)
+    path.write_text(json.dumps({"version": 1, "classes": [{"name": "k9.9", "students": ["Su"]},
+                                                          {"name": "moi", "students": []}]}), encoding="utf-8")
+    got = {x["name"]: x["students"] for x in client.get("/api/classes").json()}
+    assert got == {"k9.9": "Su", "moi": ""}
+    # file hỏng (xung đột git) -> báo lỗi rõ, không ghi đè
+    good = path.read_text(encoding="utf-8")
+    path.write_text("<<<<<<< HEAD\n{}", encoding="utf-8")
+    r = client.get("/api/classes")
+    assert r.status_code == 400 and "JSON" in r.json()["detail"]
+    assert client.post("/api/classes", json={"name": "x"}).status_code == 400
+    assert path.read_text(encoding="utf-8").startswith("<<<<<<<")
+    path.write_text(good, encoding="utf-8")
+
     assert db.fold("Lê  Đức_") == "le duc"
-    assert db.match_student("nguyen bao anh", "K9.8") == "Nguyễn Bảo Anh"         # bỏ dấu, không phân biệt hoa thường
-    assert db.match_student("le duc", "k9.8") == "Lê Đức"
-    assert db.match_student("Bao Anh", "k9.8") == "Bao Anh"                      # không khớp cả tên -> giữ nguyên
-    assert db.match_student("nguyen bao anh", "") == "nguyen bao anh"
-    assert db.match_student("nguyen bao anh", "khong-co-lop") == "nguyen bao anh"
-    client.put(f"/api/classes/{c['id']}", json={"students": "Nguyễn Bảo Anh\nNguyen Bao Anh"})
-    assert db.match_student("nguyen bao anh", "k9.8") == "nguyen bao anh"        # khớp 2 tên -> giữ nguyên
-    assert client.delete(f"/api/classes/{c['id']}").status_code == 200
+    assert db.match_student("su", "K9.9") == "Su"                                # bỏ dấu, không phân biệt hoa thường
+    assert db.match_student("Su Nguyen", "k9.9") == "Su"                         # khớp từ đầu tiên
+    assert db.match_student("Na", "k9.9") == "Na" and db.match_student("Bo", "k9.9") == "Bo"
+    assert db.match_student("su", "") == "su" and db.match_student("su", "khong-co-lop") == "su"
+    client.put("/api/classes/k9.9", json={"students": "Sú\nSu"})
+    assert db.match_student("su", "k9.9") == "su"                                # khớp 2 tên -> giữ nguyên
+
+    # khôi phục danh sách lớp mặc định cho các test sau
+    db.classes_store.write_all([{"name": n} for n in db.DEFAULT_CLASSES])
 
 
 if __name__ == "__main__":

@@ -27,15 +27,21 @@ Ngôn ngữ giao tiếp với người dùng: **tiếng Việt**.
    - Frontend vẽ **khung chữ nhật đỏ** quanh lỗi và **chữ đỏ ghi đáp án** bên cạnh, trên canvas. Thứ tự ưu tiên vị trí chữ: bên phải, bên trái, phía trên.
    - **Tên học sinh trên ảnh**: khi còn ≥1 lỗi được chọn, có tên và tick "Ghi tên lên ảnh" (mặc định bật): khung viền đỏ, nền trắng, chữ đỏ cỡ ≈1,25 lần chữ đáp án. Vị trí do trình duyệt tự tìm (`buildInkGrid`: lưới ô, ô có độ tương phản > 45 hoặc tối là có chữ, nới 1 ô; `findFreeSpot`: tránh cả khung lỗi + chữ đáp án, ưu tiên góc trên phải, trên trái, dưới phải, dưới trái, rồi quét). Không có chỗ trống thì thêm dải trắng phía trên ảnh. `canvas.dataset.nameRect` dùng cho test.
    - Giáo viên có thể bỏ chọn lỗi Gemini đánh dấu nhầm hoặc sửa đáp án, ảnh vẽ lại ngay. Sau đó Copy ảnh (clipboard PNG) hoặc Tải ảnh.
-3. **Đáp án theo lớp** (tuỳ chọn): bảng `classes`, tạo sẵn k1.1, k2.1, k2.2, k3.1, k3.2, k4.1, k4.2, k5, k6.1, k6.2, k7. Có thể thêm, đổi tên, xoá lớp trên giao diện.
-   - Mỗi lớp chỉ giữ **đáp án mới nhất**: `speaking_answer` và `grammar_answer` (text), lưu lâu dài.
+3. **Lớp, học sinh và đáp án theo lớp** (tuỳ chọn). Có thể thêm, đổi tên, xoá lớp trên giao diện.
+   - **Lớp + học sinh nằm trong `lop-hoc/classes.json`** (`app/classes_store.py`, `CLASSES_FILE`; Docker mount `./lop-hoc:/srv/lop-hoc`), **commit vào git** để dùng chung giữa nhiều máy; người dùng tự commit, app không chạy git. Dạng `{"version":1,"classes":[{"name":"k1.1","students":["Bin"]}]}`, sắp xếp tự nhiên. **Tên lớp là ID** (không phân biệt hoa thường; API `/api/classes/{tên}`, form chấm gửi tên lớp trong `class_id`, `lastClass` lưu tên; không được chứa `\ / : * ? " < > |`).
+   - Mỗi lần đọc so mtime/kích thước: file đổi (git pull) thì nạp lại, **thay thế toàn bộ**. File JSON hỏng (xung đột git): `ClassesFileError` (400), không ghi đè. Ghi: file tạm + `os.replace`; chạy bằng root thì `chown` theo chủ thư mục. Frontend nạp lại danh sách lớp khi quay lại tab.
+   - Học sinh lưu bằng **nickname: chỉ từ đầu tiên** mỗi dòng (`classes_store.normalize_students`: bỏ số thứ tự/gạch đầu dòng, dấu câu hai đầu); trùng nickname trong lớp -> báo lỗi (dòng giống hệt nhau thì bỏ bớt).
+   - Bảng `classes` cũ trong DB: `db._migrate_classes()` xuất ra JSON (nếu chưa có file), lưu bản sao đầy đủ `data/classes-backup-*.json`, chép đáp án sang `class_answers`, rồi DROP. Chưa có file và không có bảng cũ: tạo JSON với k1.1, k2.1, k2.2, k3.1, k3.2, k4.1, k4.2, k5, k6.1, k6.2, k7.
+   - **Đáp án ở DB** (bảng `class_answers`, khoá = tên lớp, COLLATE NOCASE), không chia sẻ: mỗi lớp chỉ giữ **đáp án mới nhất** `speaking_answer`, `grammar_answer`. Đổi tên lớp thì đáp án đi theo, xoá lớp thì xoá đáp án. `db.list_classes()` trả về lớp đã gộp đáp án (`id` = tên).
    - Đáp án có thể chỉ có một phần: câu nào có thì chấm theo đáp án, câu nào không có thì Gemini tự giải (`SPEAKING_ANSWER`, `GRAMMAR_ANSWER` trong prompts.py).
    - Card **kéo thả** (`card._source==='upload'`) dùng chung lớp + tên học sinh: đổi ở thanh trên (`#clsSel`, `#stuInp`) hoặc trên bất kỳ card kéo thả nào (kể cả chọn từ ô gợi ý) thì mọi card kéo thả đổi theo (`syncClass`, `syncStudent`); card đã chấm mà đổi lớp thì `confirm` chấm lại. Card thư mục/lịch sử giữ lớp, tên riêng. Lớp chọn gần nhất lưu localStorage `lastClass`.
    - Kéo thả **không chấm ngay**: card ở trạng thái `waiting` ("Chờ chấm"), nút "▶ Bắt đầu chấm (N bài)" (`#startBtn`) mới đẩy vào hàng đợi (kể cả bài có cache). `card._state`: waiting/queued/grading/done/error. Nút "Chấm lại" vẫn chấm ngay.
    - Quản lý đáp án ngay trên màn hình chấm (nút "✎ Sửa đáp án").
-   - **Lớp & học sinh** (nút "👥 Lớp & học sinh", panel `#clsPanel`): thêm (Enter), đổi tên tại chỗ, xoá lớp; danh sách học sinh là cột text `classes.students` (mỗi dòng một tên, `db.normalize_students` bỏ dòng trống/khoảng trắng thừa/tên trùng). Không có bảng học sinh riêng; một học sinh học 2 lớp thì ghi ở cả hai.
-   - **Gợi ý tên** (`#acBox`, tự làm, không dùng `<datalist>`): cho `#stuInp` và mọi `.student`; theo lớp của ô đó (card thư mục/lịch sử: theo tên lớp của card; không chọn lớp: mọi lớp, kèm tên lớp). Không phân biệt dấu (`fold`), mỗi từ gõ khớp đầu một từ trong tên, tối đa 8 tên. Tên chưa có trong lớp: dòng "+ Thêm … vào lớp" (không tự thêm khi chấm).
-   - Watcher: `db.match_student()` đổi tên lấy từ tên file sang tên trong danh sách lớp nếu khớp đúng 1 tên khi bỏ dấu.
+   - **Lớp & học sinh** (nút "👥 Lớp & học sinh", panel `#clsPanel`): thêm (Enter), đổi tên tại chỗ, xoá lớp; sửa danh sách học sinh (textarea, mỗi dòng một học sinh, API nhận/trả `students` dạng text nhiều dòng). Một học sinh học 2 lớp thì ghi ở cả hai.
+   - **Gợi ý tên** (`#acBox`, tự làm, không dùng `<datalist>`): không phân biệt dấu (`fold`), mỗi từ gõ khớp đầu một từ trong tên, tối đa 8 tên. Tên chưa có trong lớp: dòng "+ Thêm … vào lớp" (không tự thêm khi chấm).
+     - Ô dùng chung lớp (`isSharedInput`: `#stuInp` + `.student` của card kéo thả): gợi ý **mọi lớp**, lớp đang chọn lên đầu, luôn kèm tên lớp. **Chọn tên thì tự chọn lớp** của học sinh đó (`selectClassOf` -> `syncClass`: `#clsSel`, card kéo thả, đáp án nạp lại). Gõ tay rồi rời ô (`change`): tên chỉ có ở 1 lớp và không có ở lớp đang chọn thì tự chọn lớp đó; bỏ qua nếu giá trị là tên vừa chọn từ gợi ý (`input._acPicked`) để không đè lựa chọn lớp sau đó.
+     - Card thư mục/lịch sử (lớp cố định): chỉ gợi ý theo lớp của card.
+   - Watcher: `db.match_student()` đổi tên lấy từ tên file sang nickname trong lớp nếu khớp đúng 1 tên khi bỏ dấu (so cả tên lẫn từ đầu tiên: `bin_nguyen` -> "Bin").
 4. **Lưu kết quả (cache + lịch sử)** trong bảng `results`, tự xoá sau `RETENTION_DAYS` (mặc định 30) ngày **kể từ lúc chấm**. Việc dọn chạy khi khởi động và mỗi 24 giờ.
    - Key cache: `kind + sha256(file gốc) + sha256(đáp án)`. Lớp khác nhưng cùng đáp án thì dùng chung cache. Sửa đáp án thì chấm lại. Nút "Chấm lại" gửi `force=1`.
    - Mỗi kết quả lưu kèm bản sao đáp án lúc chấm, tên học sinh (tuỳ chọn), tên lớp, bản sửa của giáo viên (`edits`: nhận xét, lỗi bỏ chọn, đáp án đỏ đã sửa). Bài ngữ pháp lưu thêm ảnh JPEG đã chuẩn hoá. **Video không được lưu.**
@@ -54,7 +60,9 @@ Ngôn ngữ giao tiếp với người dùng: **tiếng Việt**.
 
 ```
 app/main.py        FastAPI; API chấm bài, lớp/đáp án, lịch sử, /api/inbox; vòng dọn dữ liệu + vòng quét thư mục; phục vụ static
-app/db.py          SQLite (data/grader.db, đổi bằng DATA_DIR): classes, results, inbox; cache, history, purge_expired()
+app/db.py          SQLite (data/grader.db, đổi bằng DATA_DIR): class_answers, results, inbox; cache, history, purge_expired(); hàm lớp gộp JSON + đáp án
+app/classes_store.py  lớp + học sinh trong lop-hoc/classes.json (git): đọc lại khi file đổi, ghi file tạm rồi đổi tên
+lop-hoc/classes.json  danh sách lớp + nickname học sinh (commit vào git)
 app/service.py     grade(): chọn AI (gemini/alibaba), cache theo AI, semaphore MAX_CONCURRENCY, ghi grading_stats; edit_metrics()
 app/qwen.py        Alibaba Qwen qua openai SDK (stream), xoay vòng model Qwen, parse JSON
 app/stats.py       compute(): so sánh model theo chi phí, thời gian, tỷ lệ phải sửa
@@ -134,4 +142,5 @@ docker build -t zalo-grader-test . && docker run --rm -v "$PWD":/repo -w /repo z
 - Khi chọn Alibaba: giọng nói và ảnh bài làm của học sinh được gửi tới Alibaba Cloud (Singapore). Đã ghi trong README.
 - Thư mục theo dõi (`bai-nop/`, đã gitignore) cũng chứa bài của học sinh. Container chạy bằng root nên trên Linux file trong `da-cham/` thuộc root.
 - Thư mục `data/` (volume Docker `./data:/srv/data`, đã gitignore) chứa tên, ảnh bài làm và nhận xét của học sinh. Chỉ nằm trên máy giáo viên.
+- `lop-hoc/classes.json` **có commit vào git** nhưng chỉ chứa tên lớp và nickname (từ đầu tiên) của học sinh, theo quyết định của người dùng (12/12/2026). Không đưa đáp án, tên đầy đủ hay dữ liệu chấm vào file này.
 - Phần giao diện và prompt đều dùng tiếng Việt. Giữ nguyên tiếng Việt khi sửa.

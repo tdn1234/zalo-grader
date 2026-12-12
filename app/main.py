@@ -162,7 +162,7 @@ class ClassIn(BaseModel):
 
 @app.get("/api/classes")
 def list_classes():
-    return db.list_classes()
+    return _bad_request(db.list_classes)
 
 
 @app.post("/api/classes")
@@ -170,17 +170,17 @@ def create_class(body: ClassIn):
     return _bad_request(db.create_class, body.name or "")
 
 
-@app.put("/api/classes/{class_id}")
-def update_class(class_id: int, body: ClassIn):
-    cls = _bad_request(db.update_class, class_id, **body.model_dump())
+@app.put("/api/classes/{class_name}")
+def update_class(class_name: str, body: ClassIn):
+    cls = _bad_request(db.update_class, class_name, **body.model_dump())
     if not cls:
         raise HTTPException(404, "Không tìm thấy lớp.")
     return cls
 
 
-@app.delete("/api/classes/{class_id}")
-def delete_class(class_id: int):
-    if not db.delete_class(class_id):
+@app.delete("/api/classes/{class_name}")
+def delete_class(class_name: str):
+    if not _bad_request(db.delete_class, class_name):
         raise HTTPException(404, "Không tìm thấy lớp.")
     return {"ok": True}
 
@@ -188,7 +188,7 @@ def delete_class(class_id: int):
 # ---------- chấm bài ----------
 async def _grade(kind: str, file: UploadFile, class_id: str, student: str, force: bool) -> dict:
     data = await _read(file)
-    cls = db.get_class(int(class_id)) if class_id.strip().isdigit() else None
+    cls = _bad_request(db.get_class_by_name, class_id) if class_id.strip() else None   # class_id = tên lớp
     filename = file.filename or ("video.mp4" if kind == "speaking" else "anh.jpg")
     try:
         row, cached = await service.grade(kind, data, filename, cls, student, force)
@@ -259,9 +259,12 @@ def _inbox_item(item_id: int) -> dict:
 @app.get("/api/inbox")
 def inbox():
     items = db.inbox_list()
-    known = {c["name"].lower() for c in db.list_classes()}
+    try:
+        known = {c["name"].lower() for c in db.list_classes()}
+    except ValueError:      # classes.json hỏng: không cảnh báo nhầm "lớp không có"
+        known = None
     for it in items:
-        it["class_known"] = not it["class_name"] or it["class_name"].lower() in known
+        it["class_known"] = not it["class_name"] or known is None or it["class_name"].lower() in known
     counts = {}
     for it in items:
         counts[it["status"]] = counts.get(it["status"], 0) + 1

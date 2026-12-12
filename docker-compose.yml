@@ -11,6 +11,10 @@ services:
       # Thư mục theo dõi: lưu bài từ Zalo vào <thư mục>/<lớp>/ là app tự chấm.
       # Đổi bằng WATCH_DIR trong .env (Windows: WATCH_DIR=D:/Bai nop)
       - ${WATCH_DIR:-./bai-nop}:/srv/inbox
+      # Danh sách lớp + học sinh (lop-hoc/classes.json), quản lý bằng git để dùng chung giữa nhiều máy.
+      # Mount cả thư mục (không mount riêng file) để app ghi file tạm rồi đổi tên được.
+      - ./lop-hoc:/srv/lop-hoc
     environment:
       INBOX_DIR: /srv/inbox
+      CLASSES_FILE: /srv/lop-hoc/classes.json
     restart: unless-stopped
