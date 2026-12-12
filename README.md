@@ -28,19 +28,21 @@ Nếu muốn thử giao diện mà chưa có key, đặt `MOCK_GEMINI=1` trong f
 ## Cách dùng hằng ngày
 
 1. Lưu video hoặc ảnh từ Zalo về máy. Nên đặt tên file theo tên học sinh, ví dụ `An_lop3.mp4`.
-2. Kéo thả nhiều file vào **bất kỳ đâu trên trang** (khi kéo vào sẽ hiện khung "Thả file vào đây để chấm"), hoặc bấm vào khung nét đứt để chọn file. Ứng dụng chấm mỗi lần 2 bài.
+2. Kéo thả nhiều file vào **bất kỳ đâu trên trang** (khi kéo vào sẽ hiện khung "Thả file vào đây để chấm"), hoặc bấm vào khung nét đứt để chọn file. File kéo vào ở trạng thái **"Chờ chấm"**, chưa gửi đi: chọn lớp, nhập tên học sinh (hoặc bấm ✕ bỏ bài thừa), rồi bấm **▶ Bắt đầu chấm**. Ứng dụng chấm mỗi lần 2 bài.
 3. **Bài phát âm:**
    - Nghe lại đoạn audio.
    - Xem dòng "Gemini nghe được" để kiểm tra Gemini có nghe nhầm không.
    - Sửa nhận xét nếu cần, rồi bấm **Copy nhận xét**.
 4. **Bài ngữ pháp:**
    - Bỏ chọn những lỗi Gemini đánh dấu nhầm, hoặc sửa đáp án trong ô màu đỏ. Ảnh được vẽ lại ngay.
+   - Nếu có tên học sinh và còn lỗi cần sửa, tên được ghi trong khung đỏ ở chỗ trống trên ảnh (không đè lên chữ; ảnh kín chữ thì thêm dải trắng phía trên). Bỏ tick **Ghi tên lên ảnh** nếu không muốn.
    - Bấm **Copy ảnh đã sửa** rồi dán vào Zalo bằng Ctrl+V, hoặc bấm **Tải ảnh**.
 5. **Đáp án:** chọn lớp ở ô "Lớp", bấm **✎ Sửa đáp án**, dán đáp án video và/hoặc ngữ pháp mới nhất rồi bấm **Lưu đáp án**. Mỗi lớp chỉ giữ đáp án mới nhất. Đáp án ngữ pháp có thể chỉ ghi một phần, ví dụ `1. goes  2. an`.
-6. **Chọn lớp cho từng bài:** file kéo vào sẽ dùng lớp đang chọn. Mỗi card có ô lớp riêng; đổi lớp trên card thì bài đó được chấm lại theo đáp án lớp mới, và các file sau cũng mặc định dùng lớp này. Ô tên học sinh là tuỳ chọn, dùng để tìm trong lịch sử.
-7. **Kết quả đã lưu:** nếu card ghi "lấy từ bộ nhớ" nghĩa là bài này đã chấm rồi, không tốn token. Muốn Gemini chấm mới thì bấm **Chấm lại**. Những gì bạn sửa (nhận xét, lỗi bỏ chọn, đáp án đỏ) được tự lưu.
-8. **Thư mục theo dõi (không cần kéo thả):** xem mục bên dưới.
-9. **Lịch sử chấm:** mở mục "Lịch sử chấm" để lọc theo loại bài, lớp, hoặc tìm theo tên học sinh hay tên file. Bấm **Mở** để xem lại và copy.
+6. **Quản lý lớp và học sinh:** bấm **👥 Lớp & học sinh** cạnh ô "Lớp:". Bên trái là danh sách lớp: gõ tên lớp mới rồi Enter để thêm, ✎ để đổi tên, 🗑 để xoá. Bấm tên một lớp để sửa danh sách học sinh ở bên phải (mỗi dòng một tên) rồi bấm **Lưu danh sách**. Khi gõ tên học sinh trên trang chấm, ứng dụng gợi ý tên theo lớp đang chọn: gõ không dấu cũng được ("bao anh" → "Bảo Anh"), chọn bằng ↑ ↓ Enter hoặc bấm chuột. Tên chưa có trong lớp thì có dòng **+ Thêm "…" vào lớp** để thêm nhanh. Thư mục theo dõi cũng tự đổi tên file như `bao_anh.jpg` thành "Bảo Anh" nếu khớp đúng một học sinh của lớp.
+7. **Lớp và tên học sinh:** mỗi lượt kéo thả coi là bài của **một học sinh**. Đổi lớp hoặc tên ở thanh trên (cạnh "Lớp:", "Học sinh:") hay trên bất kỳ card kéo thả nào thì **tất cả card kéo thả đều đổi theo**. Card đã chấm mà đổi lớp thì ứng dụng hỏi có chấm lại theo đáp án lớp mới không. Card từ thư mục theo dõi và lịch sử không bị ảnh hưởng. Bấm **Xoá tất cả** trước khi chuyển sang học sinh khác. Tên học sinh là tuỳ chọn, dùng để tìm trong lịch sử và ghi lên ảnh.
+8. **Kết quả đã lưu:** nếu card ghi "lấy từ bộ nhớ" nghĩa là bài này đã chấm rồi, không tốn token. Muốn Gemini chấm mới thì bấm **Chấm lại**. Những gì bạn sửa (nhận xét, lỗi bỏ chọn, đáp án đỏ) được tự lưu.
+9. **Thư mục theo dõi (không cần kéo thả):** xem mục bên dưới.
+10. **Lịch sử chấm:** mở mục "Lịch sử chấm" để lọc theo loại bài, lớp, hoặc tìm theo tên học sinh hay tên file. Bấm **Mở** để xem lại và copy.
 
 ## Thư mục theo dõi
 

@@ -157,6 +157,7 @@ class ClassIn(BaseModel):
     name: str | None = None
     speaking_answer: str | None = None
     grammar_answer: str | None = None
+    students: str | None = None
 
 
 @app.get("/api/classes")

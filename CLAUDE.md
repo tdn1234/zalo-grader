@@ -25,12 +25,17 @@ Ngôn ngữ giao tiếp với người dùng: **tiếng Việt**.
    - Ảnh được xoay theo EXIF, thu nhỏ còn 1600px và lưu JPEG. Ảnh này dùng cho cả Gemini lẫn canvas, nên toạ độ khung luôn khớp.
    - **Không có đáp án sẵn.** Gemini tự đọc đề, tự giải, rồi trả về `corrections[]`, mỗi mục gồm `box_2d` ([ymin, xmin, ymax, xmax], thang 0–1000), `wrong`, `correct`, `reason`.
    - Frontend vẽ **khung chữ nhật đỏ** quanh lỗi và **chữ đỏ ghi đáp án** bên cạnh, trên canvas. Thứ tự ưu tiên vị trí chữ: bên phải, bên trái, phía trên.
+   - **Tên học sinh trên ảnh**: khi còn ≥1 lỗi được chọn, có tên và tick "Ghi tên lên ảnh" (mặc định bật): khung viền đỏ, nền trắng, chữ đỏ cỡ ≈1,25 lần chữ đáp án. Vị trí do trình duyệt tự tìm (`buildInkGrid`: lưới ô, ô có độ tương phản > 45 hoặc tối là có chữ, nới 1 ô; `findFreeSpot`: tránh cả khung lỗi + chữ đáp án, ưu tiên góc trên phải, trên trái, dưới phải, dưới trái, rồi quét). Không có chỗ trống thì thêm dải trắng phía trên ảnh. `canvas.dataset.nameRect` dùng cho test.
    - Giáo viên có thể bỏ chọn lỗi Gemini đánh dấu nhầm hoặc sửa đáp án, ảnh vẽ lại ngay. Sau đó Copy ảnh (clipboard PNG) hoặc Tải ảnh.
 3. **Đáp án theo lớp** (tuỳ chọn): bảng `classes`, tạo sẵn k1.1, k2.1, k2.2, k3.1, k3.2, k4.1, k4.2, k5, k6.1, k6.2, k7. Có thể thêm, đổi tên, xoá lớp trên giao diện.
    - Mỗi lớp chỉ giữ **đáp án mới nhất**: `speaking_answer` và `grammar_answer` (text), lưu lâu dài.
    - Đáp án có thể chỉ có một phần: câu nào có thì chấm theo đáp án, câu nào không có thì Gemini tự giải (`SPEAKING_ANSWER`, `GRAMMAR_ANSWER` trong prompts.py).
-   - Chọn lớp cho **từng file** (dropdown trên card). File sau mặc định dùng lớp chọn gần nhất (localStorage `lastClass`). Đổi lớp trên card thì card đó chấm lại.
+   - Card **kéo thả** (`card._source==='upload'`) dùng chung lớp + tên học sinh: đổi ở thanh trên (`#clsSel`, `#stuInp`) hoặc trên bất kỳ card kéo thả nào (kể cả chọn từ ô gợi ý) thì mọi card kéo thả đổi theo (`syncClass`, `syncStudent`); card đã chấm mà đổi lớp thì `confirm` chấm lại. Card thư mục/lịch sử giữ lớp, tên riêng. Lớp chọn gần nhất lưu localStorage `lastClass`.
+   - Kéo thả **không chấm ngay**: card ở trạng thái `waiting` ("Chờ chấm"), nút "▶ Bắt đầu chấm (N bài)" (`#startBtn`) mới đẩy vào hàng đợi (kể cả bài có cache). `card._state`: waiting/queued/grading/done/error. Nút "Chấm lại" vẫn chấm ngay.
    - Quản lý đáp án ngay trên màn hình chấm (nút "✎ Sửa đáp án").
+   - **Lớp & học sinh** (nút "👥 Lớp & học sinh", panel `#clsPanel`): thêm (Enter), đổi tên tại chỗ, xoá lớp; danh sách học sinh là cột text `classes.students` (mỗi dòng một tên, `db.normalize_students` bỏ dòng trống/khoảng trắng thừa/tên trùng). Không có bảng học sinh riêng; một học sinh học 2 lớp thì ghi ở cả hai.
+   - **Gợi ý tên** (`#acBox`, tự làm, không dùng `<datalist>`): cho `#stuInp` và mọi `.student`; theo lớp của ô đó (card thư mục/lịch sử: theo tên lớp của card; không chọn lớp: mọi lớp, kèm tên lớp). Không phân biệt dấu (`fold`), mỗi từ gõ khớp đầu một từ trong tên, tối đa 8 tên. Tên chưa có trong lớp: dòng "+ Thêm … vào lớp" (không tự thêm khi chấm).
+   - Watcher: `db.match_student()` đổi tên lấy từ tên file sang tên trong danh sách lớp nếu khớp đúng 1 tên khi bỏ dấu.
 4. **Lưu kết quả (cache + lịch sử)** trong bảng `results`, tự xoá sau `RETENTION_DAYS` (mặc định 30) ngày **kể từ lúc chấm**. Việc dọn chạy khi khởi động và mỗi 24 giờ.
    - Key cache: `kind + sha256(file gốc) + sha256(đáp án)`. Lớp khác nhưng cùng đáp án thì dùng chung cache. Sửa đáp án thì chấm lại. Nút "Chấm lại" gửi `force=1`.
    - Mỗi kết quả lưu kèm bản sao đáp án lúc chấm, tên học sinh (tuỳ chọn), tên lớp, bản sửa của giáo viên (`edits`: nhận xét, lỗi bỏ chọn, đáp án đỏ đã sửa). Bài ngữ pháp lưu thêm ảnh JPEG đã chuẩn hoá. **Video không được lưu.**
@@ -61,7 +66,7 @@ app/grammar.py     prepare_image() + _clean() kẹp toạ độ box + GrammarRes
 app/prompts.py     TẤT CẢ prompt và cách xưng hô (sửa ở đây để đổi giọng văn)
 app/static/index.html  vanilla JS: hàng đợi phía client (2 file cùng lúc), card kết quả, canvas draw(), panel đáp án, lịch sử
 tests/smoke_test.py    kiểm tra endpoint, cache, lịch sử, dọn dữ liệu ở chế độ MOCK (không cần API key, DB tạm)
-tests/ui_drop_test.mjs kéo thả THẬT qua Chrome (CDP Input.dispatchDragEvent) vào nhiều vị trí trên trang; cần server MOCK + playwright-core
+tests/ui_drop_test.mjs kéo thả THẬT qua Chrome (CDP Input.dispatchDragEvent) vào nhiều vị trí; nút Bắt đầu chấm; đồng bộ lớp/tên; vị trí tên trên ảnh. Cần server MOCK + playwright-core
 ```
 
 Stack: Python 3.12, FastAPI, google-genai SDK, Pillow (+pillow-heif), ffmpeg, Docker.

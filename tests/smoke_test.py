@@ -595,6 +595,9 @@ def test_db_migration_old_results_table():
                 "answer_hash TEXT NOT NULL, class_name TEXT NOT NULL DEFAULT '', student TEXT NOT NULL DEFAULT '', "
                 "filename TEXT NOT NULL DEFAULT '', answer TEXT NOT NULL DEFAULT '', result TEXT NOT NULL, edits TEXT, "
                 "image BLOB, usage TEXT, created_at TEXT NOT NULL)")
+    con.execute("CREATE TABLE classes (id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE, speaking_answer TEXT NOT NULL "
+                "DEFAULT '', grammar_answer TEXT NOT NULL DEFAULT '', updated_at TEXT NOT NULL)")
+    con.execute("INSERT INTO classes(name, updated_at) VALUES ('k9', '2026-01-01')")
     con.execute("INSERT INTO results(kind, file_hash, answer_hash, result, created_at) VALUES "
                 "('grammar', 'h', '', '{}', '2099-01-01T00:00:00Z')")
     con.commit(); con.close()
@@ -603,8 +606,29 @@ def test_db_migration_old_results_table():
         db.init()
         assert db.find_cached("grammar", "h", "", "gemini")["provider"] == "gemini"
         assert db.find_cached("grammar", "h", "", "alibaba") is None
+        assert db.get_class_by_name("k9")["students"] == ""                      # cột students được thêm
     finally:
         db.DB_PATH = old_path
+
+
+def test_class_students_and_name_matching():
+    from app import db
+
+    c = client.post("/api/classes", json={"name": "k9.9"}).json()
+    r = client.put(f"/api/classes/{c['id']}", json={"students": "  Nguyễn  Bảo Anh \n\nTrần Minh Khôi\nnguyễn bảo anh\n Lê Đức "})
+    assert r.status_code == 200 and r.json()["students"] == "Nguyễn Bảo Anh\nTrần Minh Khôi\nLê Đức"
+    assert next(x for x in client.get("/api/classes").json() if x["id"] == c["id"])["students"].count("\n") == 2
+    # đổi tên lớp không làm mất danh sách
+    assert client.put(f"/api/classes/{c['id']}", json={"name": "k9.8"}).json()["students"].startswith("Nguyễn")
+    assert db.fold("Lê  Đức_") == "le duc"
+    assert db.match_student("nguyen bao anh", "K9.8") == "Nguyễn Bảo Anh"         # bỏ dấu, không phân biệt hoa thường
+    assert db.match_student("le duc", "k9.8") == "Lê Đức"
+    assert db.match_student("Bao Anh", "k9.8") == "Bao Anh"                      # không khớp cả tên -> giữ nguyên
+    assert db.match_student("nguyen bao anh", "") == "nguyen bao anh"
+    assert db.match_student("nguyen bao anh", "khong-co-lop") == "nguyen bao anh"
+    client.put(f"/api/classes/{c['id']}", json={"students": "Nguyễn Bảo Anh\nNguyen Bao Anh"})
+    assert db.match_student("nguyen bao anh", "k9.8") == "nguyen bao anh"        # khớp 2 tên -> giữ nguyên
+    assert client.delete(f"/api/classes/{c['id']}").status_code == 200
 
 
 if __name__ == "__main__":

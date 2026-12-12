@@ -3,6 +3,7 @@ import hashlib
 import json
 import os
 import re
+import unicodedata
 import sqlite3
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
@@ -35,6 +36,7 @@ CREATE TABLE IF NOT EXISTS classes (
     name TEXT NOT NULL UNIQUE,
     speaking_answer TEXT NOT NULL DEFAULT '',
     grammar_answer TEXT NOT NULL DEFAULT '',
+    students TEXT NOT NULL DEFAULT '',       -- danh sách học sinh, mỗi dòng một tên
     updated_at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS results (
@@ -142,6 +144,8 @@ def init() -> None:
             con.execute("ALTER TABLE results ADD COLUMN provider TEXT NOT NULL DEFAULT 'gemini'")
         if "latency_ms" not in cols:
             con.execute("ALTER TABLE results ADD COLUMN latency_ms INTEGER")
+        if "students" not in {r[1] for r in con.execute("PRAGMA table_info(classes)")}:
+            con.execute("ALTER TABLE classes ADD COLUMN students TEXT NOT NULL DEFAULT ''")
         con.executemany("INSERT OR IGNORE INTO prices(model, provider, input_per_m, output_per_m, audio_per_m, note, "
                         "updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)", [(*p, _iso(_now())) for p in DEFAULT_PRICES])
         if con.execute("SELECT COUNT(*) FROM classes").fetchone()[0] == 0:
@@ -195,8 +199,40 @@ def create_class(name: str) -> dict:
     return get_class(new_id)
 
 
+def fold(s: str) -> str:
+    """Bỏ dấu, chữ thường, gộp khoảng trắng: "Nguyễn  Bảo Anh" -> "nguyen bao anh"."""
+    s = unicodedata.normalize("NFD", s.replace("đ", "d").replace("Đ", "D"))
+    s = "".join(ch for ch in s if unicodedata.category(ch) != "Mn").lower()
+    return " ".join(re.sub(r"[\W_]+", " ", s).split())
+
+
+def normalize_students(text: str) -> str:
+    """Mỗi dòng một tên: bỏ dòng trống, khoảng trắng thừa, tên trùng (không phân biệt hoa thường)."""
+    out, seen = [], set()
+    for line in (text or "").splitlines():
+        name = " ".join(line.split())
+        if name and name.lower() not in seen:
+            seen.add(name.lower())
+            out.append(name)
+    return "\n".join(out)
+
+
+def match_student(name: str, class_name: str) -> str:
+    """Đổi tên lấy từ tên file ("bao_anh" -> "Bảo Anh") nếu khớp đúng MỘT học sinh của lớp khi bỏ dấu."""
+    if not name or not class_name:
+        return name
+    cls = get_class_by_name(class_name)
+    if not cls:
+        return name
+    hits = [s for s in cls.get("students", "").splitlines() if s and fold(s) == fold(name)]
+    return hits[0] if len(hits) == 1 else name
+
+
 def update_class(class_id: int, **fields) -> dict | None:
-    allowed = {k: v for k, v in fields.items() if k in ("name", "speaking_answer", "grammar_answer") and v is not None}
+    allowed = {k: v for k, v in fields.items()
+               if k in ("name", "speaking_answer", "grammar_answer", "students") and v is not None}
+    if "students" in allowed:
+        allowed["students"] = normalize_students(allowed["students"])
     if "name" in allowed:
         allowed["name"] = allowed["name"].strip()
         if not allowed["name"]:

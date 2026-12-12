@@ -94,7 +94,7 @@ def scan_once() -> dict:
                                 attempts=0, error="", next_try_at="")
             continue
         class_name = rel.parts[0] if len(rel.parts) > 1 else ""
-        db.inbox_add(path=key, kind=kind_of(p), class_name=class_name, student=student_from_filename(p.name),
+        db.inbox_add(path=key, kind=kind_of(p), class_name=class_name, student=db.match_student(student_from_filename(p.name), class_name),
                      size=st.st_size, mtime=st.st_mtime, status=status)
         added += 1
     _seen.clear()

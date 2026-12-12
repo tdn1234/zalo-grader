@@ -22,6 +22,8 @@ const page = await ctx.newPage();
 const cdp = await ctx.newCDPSession(page);
 const errors = [];
 page.on('pageerror', e => errors.push(e.message));
+let gradeRequests = 0;
+page.on('request', r => { if (r.method() === 'POST' && /\/api\/(grammar|speaking)$/.test(r.url())) gradeRequests++; });
 await page.goto(BASE);
 await page.waitForTimeout(800);
 
@@ -53,7 +55,11 @@ const shown = await drop(...await center('#drop'), [mk('A.png')]);
 check('thả vào khung nét đứt', await cards() === n + 1);
 check('lớp phủ hiện khi đang kéo, ẩn sau khi thả', shown && !(await overlayShown()));
 
+await page.waitForTimeout(500);
+check('thả file chưa gửi chấm ngay (chờ bấm nút)', gradeRequests === 0 && /\(\d+ bài\)/.test(await page.textContent('#startBtn')), `${gradeRequests} request`);
+await page.click('#startBtn');
 await page.waitForFunction(() => document.querySelector('#cards .card .msg'), null, { timeout: 15000 });
+check('bấm "Bắt đầu chấm" thì mới gửi chấm', gradeRequests > 0 && await page.$eval('#startBtn', b => b.disabled));
 await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
 n = await cards();
 await drop(640, 400, [mk('B.png')]);
@@ -81,10 +87,137 @@ const t1 = await page.textContent('#toast');
 check('file rỗng bị bỏ qua và có thông báo', await cards() === n && /rỗng/.test(t1), t1);
 
 n = await cards();
-await drop(640, 300, [], { items: [{ mimeType: 'text/uri-list', data: 'https://example.com/a.jpg' }] });
+await drop(...await center('#drop'), [], { items: [{ mimeType: 'text/uri-list', data: 'https://example.com/a.jpg' }] });
 const t2 = await page.textContent('#toast');
 check('kéo link (không có file) có thông báo', await cards() === n && /Không nhận được file/.test(t2), t2);
 
+// ---- đồng bộ lớp + tên học sinh trên các card kéo thả ----
+await page.click('#clear');
+await drop(640, 300, [mk('S1.png'), mk('S2.png'), mk('S3.png')]);
+await page.fill('#stuInp', 'Bảo Anh');
+let names = await page.$$eval('#cards .card .student', s => s.map(x => x.value));
+check('tên ở thanh trên áp dụng cho mọi card', names.length === 3 && names.every(v => v === 'Bảo Anh'), names.join('|'));
+const st2 = (await page.$$('#cards .card .student'))[1];
+await st2.fill('Minh');
+names = await page.$$eval('#cards .card .student', s => s.map(x => x.value));
+check('sửa tên trên 1 card thì các card khác đổi theo', names.every(v => v === 'Minh') && await page.inputValue('#stuInp') === 'Minh', names.join('|'));
+const clsVal = await page.$$eval('#clsSel option', o => o[2].value);
+await page.selectOption('#clsSel', clsVal);
+let cls = await page.$$eval('#cards .card .card-cls', s => s.map(x => x.value));
+check('đổi lớp ở thanh trên, mọi card đổi theo', cls.every(v => v === clsVal), cls.join('|'));
+const clsVal2 = await page.$$eval('#clsSel option', o => o[3].value);
+await (await page.$$('#cards .card .card-cls'))[2].selectOption(clsVal2);
+cls = await page.$$eval('#cards .card .card-cls', s => s.map(x => x.value));
+check('đổi lớp trên 1 card, mọi card + thanh trên đổi theo', cls.every(v => v === clsVal2) && await page.inputValue('#clsSel') === clsVal2);
+check('đổi lớp/tên khi chưa chấm: card vẫn chờ, không gửi chấm', await page.$$eval('#cards .card .waiting', w => w.length) === 3);
+let before = gradeRequests;
+await page.click('#startBtn');
+await page.waitForFunction(() => document.querySelectorAll('#cards .card .msg').length === 3, null, { timeout: 15000 });
+check('chấm 3 bài sau khi bấm nút', gradeRequests === before + 3);
+// card đã chấm: đổi lớp -> hỏi chấm lại
+let asked = '';
+page.once('dialog', d => { asked = d.message(); d.accept(); });
+before = gradeRequests;
+await page.selectOption('#clsSel', '');
+await page.waitForFunction(() => document.querySelectorAll('#cards .card .msg').length === 3 && !document.querySelector('#cards .spinner'), null, { timeout: 15000 });
+check('đổi lớp khi đã chấm: hỏi rồi chấm lại', /Chấm lại 3 bài/.test(asked) && gradeRequests === before + 3, asked);
+
+// ---- ghi tên học sinh lên ảnh, không đè lên chữ ----
+async function makeImage(fill) {
+  const b64 = await page.evaluate(fill => {
+    const c = document.createElement('canvas'); c.width = 1000; c.height = 800;
+    const x = c.getContext('2d'); x.fillStyle = '#fafafa'; x.fillRect(0, 0, 1000, 800);
+    x.fillStyle = '#222'; x.font = '28px sans-serif';
+    const ink = [];
+    const write = (tx, ty) => { x.fillText('She go to school every day', tx, ty); ink.push([tx, ty - 26, 360, 34]); };
+    if (fill) { for (let y = 40; y < 800; y += 36) for (let tx = 0; tx < 1000; tx += 330) write(tx, y); }
+    else { write(620, 60); write(20, 60); write(620, 760); write(20, 300); write(300, 500); }  // chữ ở góc trên phải, trên trái, dưới phải
+    window.__ink = ink;
+    return c.toDataURL('image/png').split(',')[1];
+  }, fill);
+  return Buffer.from(b64, 'base64');
+}
+await page.click('#clear');
+await page.fill('#stuInp', 'Nguyễn Bảo Anh');
+await page.setInputFiles('#picker', { name: 'bai-viet.png', mimeType: 'image/png', buffer: await makeImage(false) });
+await page.click('#startBtn');
+await page.waitForFunction(() => document.querySelector('#cards canvas')?.dataset.nameRect, null, { timeout: 15000 });
+const placed = await page.evaluate(() => {
+  const c = document.querySelector('#cards canvas'), r = JSON.parse(c.dataset.nameRect), s = c.width / 1000;
+  const hit = ([x, y, w, h]) => !(r.x + r.w <= x * s || x * s + w * s <= r.x || r.y + r.h <= y * s || y * s + h * s <= r.y);
+  return { r, overlap: window.__ink.filter(hit).length, scale: s };
+});
+check('tên học sinh không đè lên chữ trong ảnh', placed.overlap === 0 && placed.r.band === 0, JSON.stringify(placed.r));
+check('tên học sinh to hơn chữ đáp án', placed.r.fs > Math.max(...placed.r.answerFs));
+check('góc trên phải có chữ nên tên chuyển sang chỗ khác', !(placed.r.y < 100 && placed.r.x > 500 * placed.scale));
+await page.fill('#stuInp', '');
+check('xoá tên thì ảnh không còn khung tên', await page.$eval('#cards canvas', c => c.dataset.nameRect) === '');
+await page.fill('#stuInp', 'An');
+await page.click('#clear');
+await page.setInputFiles('#picker', { name: 'kin-chu.png', mimeType: 'image/png', buffer: await makeImage(true) });
+await page.click('#startBtn');
+await page.waitForFunction(() => document.querySelector('#cards canvas')?.dataset.nameRect, null, { timeout: 15000 });
+const full = await page.$eval('#cards canvas', c => ({ r: JSON.parse(c.dataset.nameRect), h: c.height }));
+check('ảnh kín chữ: thêm dải trắng phía trên để ghi tên', full.r.band > 0 && full.r.y + full.r.h <= full.r.band, JSON.stringify(full));
+await page.$eval('#cards .card .corr-list', l => l.querySelectorAll('input[type=checkbox]').forEach(c => c.click()));
+check('bỏ chọn hết lỗi thì không ghi tên', await page.$eval('#cards canvas', c => c.dataset.nameRect) === '');
+await page.screenshot({ path: path.join(process.env.SHOT_DIR || tmp, 'name-full.png') });
+
+// ---- quản lý lớp + học sinh + gợi ý tên ----
+await page.click('#clear');
+await page.click('#clsMgrToggle');
+await page.fill('#clsNew', 'Lop Test UI');
+await page.press('#clsNew', 'Enter');
+await page.waitForFunction(() => [...document.querySelectorAll('#clsList .nm')].some(n => n.textContent === 'Lop Test UI'));
+check('thêm lớp bằng Enter', await page.$eval('#clsList .cls-item.sel .nm', n => n.textContent) === 'Lop Test UI');
+await page.fill('#stuList', 'Nguyễn Bảo Anh\nTrần Minh Khôi\n\nAnh Thư\nnguyễn bảo anh');
+await page.click('#stuSave');
+await page.waitForFunction(() => document.querySelector('#clsList .cls-item.sel .cnt').textContent === '3 HS');
+check('lưu danh sách học sinh (bỏ dòng trống, tên trùng)', await page.inputValue('#stuList') === 'Nguyễn Bảo Anh\nTrần Minh Khôi\nAnh Thư');
+await page.click('#clsList .cls-item.sel .ren');
+await page.fill('#clsList .cls-item.sel input', 'Lop UI 2');
+await page.press('#clsList .cls-item.sel input', 'Enter');
+await page.waitForFunction(() => [...document.querySelectorAll('#clsList .nm')].some(n => n.textContent === 'Lop UI 2'));
+check('đổi tên lớp ngay trong danh sách', await page.$eval('#clsList .cls-item.sel .cnt', n => n.textContent) === '3 HS');
+const uiCls = await page.$eval('#clsList .cls-item.sel', i => i.dataset.id);
+await page.selectOption('#clsSel', uiCls);
+await drop(...await center('#drop'), [mk('AC1.png'), mk('AC2.png')]);
+await page.fill('#stuInp', '');
+await page.click('#stuInp');
+await page.keyboard.type('bao anh');
+let sug = await page.$$eval('#acBox:not([hidden]) div', d => d.map(x => x.textContent));
+check('gõ không dấu "bao anh" gợi ý "Nguyễn Bảo Anh"', sug[0] === 'Nguyễn Bảo Anh', sug.join('|'));
+await page.fill('#stuInp', '');
+await page.keyboard.type('anh');
+sug = await page.$$eval('#acBox:not([hidden]) div', d => d.map(x => x.textContent));
+check('gõ "anh" ra cả tên chính lẫn tên đệm', sug.includes('Anh Thư') && sug.includes('Nguyễn Bảo Anh') && sug[0] === 'Anh Thư', sug.join('|'));
+await page.keyboard.press('ArrowDown');
+await page.keyboard.press('Enter');
+names = await page.$$eval('#cards .card .student', s => s.map(x => x.value));
+check('chọn bằng phím ↓ Enter, mọi card kéo thả đổi theo', names.length === 2 && names.every(v => v === 'Nguyễn Bảo Anh') && await page.$eval('#acBox', b => b.hidden), names.join('|'));
+const cardInp = (await page.$$('#cards .card .student'))[1];
+await cardInp.fill('');
+await cardInp.click();
+await page.keyboard.type('Hoàng Long');
+sug = await page.$$eval('#acBox:not([hidden]) div', d => d.map(x => x.textContent));
+check('tên mới có nút "+ thêm vào lớp"', /Thêm "Hoàng Long" vào lớp Lop UI 2/.test(sug.at(-1) || ''), sug.join('|'));
+await page.click('#acBox div.add');
+await page.waitForFunction(() => document.querySelector('#clsList .cls-item.sel .cnt').textContent === '4 HS');
+check('thêm tên vào lớp từ ô gợi ý', (await page.inputValue('#stuList')).endsWith('Hoàng Long'));
+await page.selectOption('#clsSel', '');
+await page.fill('#stuInp', '');
+await page.click('#stuInp');
+await page.keyboard.type('khoi');
+sug = await page.$$eval('#acBox:not([hidden]) div', d => d.map(x => x.textContent));
+check('không chọn lớp: gợi ý tên mọi lớp (kèm tên lớp)', sug.some(s => s.startsWith('Trần Minh Khôi') && s.includes('Lop UI 2')), sug.join('|'));
+await page.keyboard.press('Escape');
+page.once('dialog', d => d.accept());
+await page.click(`#clsList .cls-item[data-id="${uiCls}"] .del`);
+await page.waitForFunction(id => !document.querySelector(`#clsList .cls-item[data-id="${id}"]`), uiCls);
+check('xoá lớp', !(await page.$$eval('#clsSel option', o => o.map(x => x.textContent))).includes('Lop UI 2'));
+
+await page.evaluate(() => window.scrollTo(0, 0));
+await drop(...await center('#drop'), [mk('Z.png')]);
 const firstCardTop = await page.$eval('#cards .card', el => el.getBoundingClientRect().top);
 check('card mới nằm trong màn hình sau khi thả', firstCardTop >= 0 && firstCardTop < 800, 'top=' + Math.round(firstCardTop));
 check('không có lỗi JS', errors.length === 0, errors.join('; '));
