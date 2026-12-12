@@ -36,6 +36,14 @@
   .drop strong { display:block; font-size:16px; margin-bottom:4px; }
   .drop small { color:var(--muted); }
   .classbar { display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-top:12px; }
+  /* Thanh lớp + panel + toolbar dính ở mép trên khi cuộn qua vùng card kéo thả (.cards-zone) */
+  .sticky-top { position:sticky; top:0; z-index:20; background:var(--bg); padding:2px 0 4px; max-height:75vh; overflow:auto; }
+  .sticky-top .toolbar { margin:10px 0 4px; }
+  .sticky-top.stuck { box-shadow:0 6px 12px -8px rgba(16,24,40,.25); }
+  .classbar .big { font-size:17px; font-weight:600; color:var(--red); }
+  .classbar .big select, .card-head select.card-cls { min-width:230px; }
+  .classbar .big select, .classbar .big input { font-size:17px; font-weight:600; color:var(--red); padding:7px 10px; }
+  .classbar .big input::placeholder { color:#f4a6a6; font-weight:400; }
   select { font:inherit; font-size:14px; border:1px solid var(--line); border-radius:8px; padding:6px 8px; background:#fff; }
   .panel { background:#fff; border:1px solid var(--line); border-radius:12px; padding:14px; margin-top:10px; }
   .ans-grid { display:grid; grid-template-columns:1fr 1fr; gap:12px; }
@@ -88,7 +96,7 @@
   #acBox div.act, #acBox div:hover { background:#eef4ff; }
   #acBox div.add { color:#2e6bd6; border-top:1px solid var(--line); }
   #acBox div .cl { color:var(--muted); font-size:12px; margin-left:6px; }
-  #stuInp { font:inherit; font-size:14px; border:1px solid var(--line); border-radius:8px; padding:6px 8px; width:210px; }
+  #stuInp { font:inherit; font-size:17px; font-weight:600; color:var(--red); border:1px solid var(--line); border-radius:8px; padding:7px 10px; width:220px; }
   .waiting { color:#b54708; }
   .name-opt { font-size:13px; color:var(--muted); display:flex; align-items:center; gap:4px; }
   button { font:inherit; font-size:14px; border:1px solid var(--line); background:#fff; border-radius:8px; padding:6px 12px; cursor:pointer; }
@@ -100,6 +108,31 @@
   .card-head .name { font-weight:600; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   .tag { font-size:12px; padding:2px 8px; border-radius:99px; background:#eef2f6; color:#475467; }
   .card-head .actions { margin-left:auto; display:flex; gap:6px; }
+  /* Lớp + học sinh trên card: to, đậm, đỏ giống thanh trên */
+  .card-head select.card-cls, .card-head input.student { font-size:16px; font-weight:600; color:var(--red); padding:6px 10px; }
+  .card-head input.student { width:210px; }
+  .card-head input.student::placeholder { color:#f4a6a6; font-weight:400; }
+  .card-head select.card-cls:disabled { opacity:1; }
+  /* Nhãn loại bài */
+  .tag.k-grammar, .tag.k-speaking { font-size:13px; font-weight:600; padding:3px 10px; }
+  .tag.k-grammar { background:#f4ebff; color:#6941c6; }
+  .tag.k-speaking { background:#dcfae6; color:#067647; }
+  /* Nút có màu riêng để dễ phân biệt */
+  button.retry { background:#fffaeb; border-color:#f79009; color:#b54708; font-weight:600; }
+  button.retry:hover { background:#fef0c7; }
+  .cls-sum { font-size:13px; font-weight:600; color:#3538cd; white-space:nowrap; }
+  #clsSumHead { display:block; }
+  #clsSumBar { background:#fff; border:1px solid #c7d7fe; border-radius:99px; padding:1px 8px; margin-left:4px; font-size:12px; }
+  .panel-close { display:flex; justify-content:center; margin-top:10px; }
+  #ansRevert:not(:disabled) { border-color:#667085; color:#344054; font-weight:600; }
+  button.remove, button.btn-close, #clear { background:#fef3f2; border-color:#f04438; color:#d92d20; font-weight:600; }
+  button.remove:hover, button.btn-close:hover, #clear:hover { background:#d92d20; border-color:#d92d20; color:#fff; }
+  button.done-btn { background:#ecfdf3; font-weight:600; }
+  button.done-btn:hover { background:var(--ok); color:#fff; }
+  #ansToggle { background:#f0fdf9; border-color:#15b79e; color:#107569; font-weight:600; }
+  #ansToggle:hover { background:#ccfbef; }
+  #clsMgrToggle { background:#eef4ff; border-color:#6172f3; color:#3538cd; font-weight:600; }
+  #clsMgrToggle:hover { background:#e0eaff; }
   .spinner { color:var(--muted); }
   .error { color:var(--red); }
   .msg { width:100%; min-height:120px; resize:vertical; }
@@ -136,11 +169,13 @@
     <small>Video, audio → chấm phát âm · Ảnh → chấm ngữ pháp · Mỗi file là một bài, có thể chọn nhiều file cùng lúc</small>
     <input type="file" id="picker" multiple accept="video/*,audio/*,image/*,.heic,.heif,.mov,.3gp,.amr" hidden>
   </label>
+  <div class="cards-zone">
+  <div class="sticky-top" id="stickyTop">
   <div class="classbar">
-    <label>Lớp: <select id="clsSel"></select></label>
-    <label>Học sinh: <input type="text" id="stuInp" placeholder="Tên học sinh (tuỳ chọn)" title="Áp dụng cho tất cả bài kéo thả đang có trên trang"></label>
+    <label class="big">Lớp: <select id="clsSel"></select></label>
+    <label class="big">Học sinh: <input type="text" id="stuInp" placeholder="Tên học sinh (tuỳ chọn)" title="Áp dụng cho tất cả bài kéo thả đang có trên trang"></label>
     <button id="ansToggle">✎ Sửa đáp án</button>
-    <button id="clsMgrToggle">👥 Lớp &amp; học sinh</button>
+    <button id="clsMgrToggle">👥 Lớp &amp; học sinh <span class="cls-sum" id="clsSumBar" title="Tổng số lớp và học sinh (học sinh học 2 lớp được đếm ở cả hai lớp)"></span></button>
     <span class="muted" id="ansInfo"></span>
   </div>
   <div class="panel" id="ansPanel" hidden>
@@ -151,15 +186,17 @@
         <textarea id="ansGrammar" placeholder="Ví dụ:&#10;Bài 1: 1. goes  2. an  3. didn't go&#10;Bài 2: 1. B  2. C"></textarea></label>
     </div>
     <div class="row">
-      <button class="primary" id="ansSave">Lưu đáp án</button>
       <span class="muted" id="ansUpdated"></span>
+      <span class="spacer"></span>
+      <button id="ansRevert" title="Đưa đáp án về như lúc mở panel / chọn lớp" disabled>↶ Hoàn tác thay đổi</button>
     </div>
+    <div class="panel-close"><button class="btn-close" id="ansClose" title="Đóng (đáp án đã tự lưu)">✕ Đóng</button></div>
   </div>
 
   <div class="panel" id="clsPanel" hidden>
     <div class="cls-grid">
       <div>
-        <div class="muted" style="margin-bottom:6px">Lớp (bấm tên lớp để sửa danh sách học sinh)</div>
+        <div class="muted" style="margin-bottom:6px">Lớp (bấm tên lớp để sửa danh sách học sinh) <span class="cls-sum" id="clsSumHead"></span></div>
         <div class="cls-list" id="clsList"></div>
         <form class="row" id="clsAddForm"><input type="text" id="clsNew" placeholder="Tên lớp mới, ví dụ k8.1"><button class="primary">+ Thêm</button></form>
       </div>
@@ -169,6 +206,7 @@
         <div class="row"><button class="primary" id="stuSave">Lưu danh sách</button><span class="muted" id="stuInfo"></span></div>
       </div>
     </div>
+    <div class="panel-close"><button class="btn-close" id="clsClose" title="Đóng">✕ Đóng</button></div>
   </div>
 
   <div class="toolbar">
@@ -176,7 +214,9 @@
     <button id="startBtn" class="primary" disabled title="Gửi các bài đang chờ cho AI chấm">▶ Bắt đầu chấm</button>
     <button id="clear">Xoá tất cả</button>
   </div>
+  </div>
   <div class="cards" id="cards"></div>
+  </div>
 
   <section class="panel inbox" id="inbox">
     <div class="row" style="margin-top:0">
@@ -214,7 +254,7 @@ const queue = [];
 let running = 0, total = 0, done = 0;
 let sessionTokens = { input: 0, output: 0, thinking: 0, total: 0 };
 let classes = [];
-let ansDirty = false;
+let ansDirty = false, ansCls = null, ansBase = { cls: null, s: '', g: '' }, ansTimer, ansChain = Promise.resolve();
 const LS = {
   get(k, d) { try { return localStorage.getItem(k) ?? d; } catch { return d; } },
   set(k, v) { try { localStorage.setItem(k, v); } catch {} },
@@ -331,42 +371,103 @@ function setLastClass(v) {
 
 function fillAnswerPanel() {
   const c = curClass();
-  $('#ansSpeaking').value = c ? c.speaking_answer : '';
-  $('#ansGrammar').value = c ? c.grammar_answer : '';
-  ansDirty = false;
-  for (const id of ['#ansSpeaking', '#ansGrammar', '#ansSave']) $(id).disabled = !c;
-  $('#ansUpdated').textContent = c ? (c.updated_at ? `Cập nhật lần cuối: ${fmtDate(c.updated_at)}` : 'Lớp này chưa có đáp án.') : 'Chọn một lớp để nhập đáp án.';
+  const id = c ? String(c.id) : '';
+  // Đang gõ dở (chưa kịp tự lưu) mà danh sách lớp nạp lại cho cùng lớp -> giữ nguyên chữ đang gõ
+  if (!(ansDirty && id === ansCls)) {
+    $('#ansSpeaking').value = c ? c.speaking_answer : '';
+    $('#ansGrammar').value = c ? c.grammar_answer : '';
+    ansDirty = false;
+  }
+  if (id !== ansCls) { ansCls = id; resetAnsBase(); }
+  for (const el of ['#ansSpeaking', '#ansGrammar']) $(el).disabled = !c;
+  if (!ansDirty) ansStatus(c ? (c.updated_at ? `Cập nhật lần cuối: ${fmtDate(c.updated_at)}` : 'Lớp này chưa có đáp án.') : 'Chọn một lớp để nhập đáp án.');
+  updateAnsInfo();
+  updateRevertBtn();
+}
+
+function updateAnsInfo() {
+  const c = curClass();
   $('#ansInfo').textContent = c
     ? `Đáp án: video ${c.speaking_answer.trim() ? '✓ có' : '— chưa có'} · ngữ pháp ${c.grammar_answer.trim() ? '✓ có' : '— chưa có'}`
     : 'Không chọn lớp: Gemini tự chấm, không dùng đáp án';
 }
 
-function confirmDiscard() {
-  return !ansDirty || confirm('Đáp án đang sửa chưa được lưu. Bỏ các thay đổi này?');
+// ---------- đáp án: tự lưu + hoàn tác ----------
+// ansCls: lớp mà nội dung 2 ô đáp án đang thuộc về. ansBase: đáp án lúc mở panel / chọn lớp (mốc để hoàn tác).
+const ansVals = () => ({ s: $('#ansSpeaking').value, g: $('#ansGrammar').value });
+function resetAnsBase() { ansBase = { cls: ansCls, ...ansVals() }; }
+function ansStatus(html) { $('#ansUpdated').innerHTML = html; }
+function updateRevertBtn() {
+  const v = ansVals();
+  $('#ansRevert').disabled = !ansCls || ansBase.cls !== ansCls || (v.s === ansBase.s && v.g === ansBase.g);
 }
 
-$('#clsSel').onchange = e => {
-  if (!confirmDiscard()) { e.target.value = lastClass; return; }
-  syncClass(e.target.value);
+// Lưu đáp án của lớp ansCls. Chỉ gửi khi nội dung khác bản đã lưu (tránh request thừa).
+// Đọc giá trị ngay lúc gọi (trước khi đổi lớp ghi đè ô nhập), các lần lưu chạy nối tiếp nhau.
+function saveAnswers({ keepalive = false } = {}) {
+  clearTimeout(ansTimer);
+  const c = classById(ansCls);
+  if (!c || !ansDirty) return ansChain;
+  const { s, g } = ansVals();
+  ansDirty = false;
+  if (s === c.speaking_answer && g === c.grammar_answer) { fillAnswerPanel(); return ansChain; }
+  ansStatus('Đang lưu…');
+  ansChain = ansChain.then(async () => {
+    if (s === c.speaking_answer && g === c.grammar_answer) return;
+    try {
+      const upd = await api(classUrl(c), { ...sendJson('PUT', { speaking_answer: s, grammar_answer: g }), keepalive });
+      Object.assign(c, upd);
+      const cur = curClass(); if (cur && cur !== c && String(cur.id) === String(c.id)) Object.assign(cur, upd);
+      if (String(c.id) === ansCls && !ansDirty) ansStatus(`✓ Đã lưu lúc ${new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })}`);
+      updateAnsInfo();
+    } catch (e) {
+      if (String(c.id) === ansCls) {
+        ansDirty = true;
+        ansStatus(`<span class="error">Lỗi lưu: ${esc(e.message)}</span> <button id="ansRetry">Thử lại</button>`);
+      }
+      toast('Chưa lưu được đáp án: ' + e.message, 4000);
+    }
+  });
+  return ansChain;
+}
+
+// Trước khi đổi lớp: lưu đáp án đang sửa của lớp cũ (không hỏi bỏ thay đổi nữa)
+function saveBeforeSwitch() { saveAnswers(); return true; }
+
+$('#clsSel').onchange = e => { saveBeforeSwitch(); syncClass(e.target.value); };
+$('#ansToggle').onclick = () => {
+  const p = $('#ansPanel');
+  if (p.hidden) { if (!ansDirty) resetAnsBase(); updateRevertBtn(); } else saveAnswers();
+  p.hidden = !p.hidden;
 };
-$('#ansToggle').onclick = () => { $('#ansPanel').hidden = !$('#ansPanel').hidden; };
-$('#ansSpeaking').oninput = $('#ansGrammar').oninput = () => { ansDirty = true; };
-$('#ansSave').onclick = async () => {
-  const c = curClass(); if (!c) return;
-  try {
-    const upd = await api(classUrl(c), sendJson('PUT', { speaking_answer: $('#ansSpeaking').value, grammar_answer: $('#ansGrammar').value }));
-    Object.assign(c, upd);
-    fillAnswerPanel();
-    toast(`Đã lưu đáp án lớp ${c.name}`);
-  } catch (e) { toast(e.message); }
+$('#ansClose').onclick = () => { saveAnswers(); $('#ansPanel').hidden = true; };
+$('#ansSpeaking').oninput = $('#ansGrammar').oninput = () => {
+  ansDirty = true; ansStatus('Chưa lưu…'); updateRevertBtn();
+  clearTimeout(ansTimer); ansTimer = setTimeout(saveAnswers, 1000);
 };
+$('#ansSpeaking').onchange = $('#ansGrammar').onchange = () => saveAnswers();   // rời ô -> lưu ngay
+$('#ansUpdated').onclick = e => { if (e.target.id === 'ansRetry') saveAnswers(); };
+$('#ansRevert').onclick = () => {
+  if (!confirm('Đưa đáp án về như lúc mở panel / chọn lớp này? Bản đang sửa sẽ bị thay thế.')) return;
+  $('#ansSpeaking').value = ansBase.s; $('#ansGrammar').value = ansBase.g;
+  ansDirty = true; updateRevertBtn(); saveAnswers();
+};
+window.addEventListener('pagehide', () => saveAnswers({ keepalive: true }));
 // ---------- quản lý lớp + danh sách học sinh ----------
 let mgrClass = '', stuDirty = false;
 const fold = s => String(s || '').replace(/[đĐ]/g, 'd').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 const studentsOf = c => (c?.students || '').split('\n').filter(Boolean);
 const confirmStuDiscard = () => !stuDirty || confirm('Danh sách học sinh chưa được lưu. Bỏ các thay đổi này?');
 
+// Tổng số lớp + học sinh: cộng số học sinh từng lớp (học sinh học 2 lớp được đếm 2 lần)
+function updateClsSummary() {
+  const nStu = classes.reduce((n, c) => n + studentsOf(c).length, 0);
+  $('#clsSumHead').textContent = `Tổng: ${classes.length} lớp · ${nStu} học sinh`;
+  $('#clsSumBar').textContent = `${classes.length} lớp · ${nStu} HS`;
+}
+
 function renderClsMgr() {
+  updateClsSummary();
   if (!classes.some(c => String(c.id) === mgrClass)) { mgrClass = curClass() ? String(lastClass) : String(classes[0]?.id || ''); stuDirty = false; }
   $('#clsList').innerHTML = classes.length ? classes.map(c => `<div class="cls-item ${String(c.id) === mgrClass ? 'sel' : ''}" data-id="${esc(c.id)}">
       <span class="nm">${esc(c.name)}</span><span class="cnt">${studentsOf(c).length} HS</span>
@@ -379,7 +480,13 @@ function renderClsMgr() {
   $('#stuInfo').textContent = c ? `${studentsOf(c).length} học sinh` : '';
 }
 
-$('#clsMgrToggle').onclick = () => { $('#clsPanel').hidden = !$('#clsPanel').hidden; renderClsMgr(); };
+// Đóng panel khi danh sách học sinh chưa lưu -> hỏi trước, bỏ thay đổi thì nạp lại danh sách đã lưu
+function closeClsPanel() {
+  if (!confirmStuDiscard()) return;
+  stuDirty = false; $('#clsPanel').hidden = true; renderClsMgr();
+}
+$('#clsMgrToggle').onclick = () => { if (!$('#clsPanel').hidden) { closeClsPanel(); return; } $('#clsPanel').hidden = false; renderClsMgr(); };
+$('#clsClose').onclick = closeClsPanel;
 $('#stuList').oninput = () => { stuDirty = true; $('#stuInfo').textContent = 'Chưa lưu'; };
 
 $('#clsList').onclick = async e => {
@@ -498,7 +605,7 @@ function acHide() { acBox.hidden = true; acItems = []; acIdx = -1; }
 // Ô tên dùng chung: chọn lớp theo học sinh (nếu khác lớp đang chọn). Trả về false nếu giáo viên giữ đáp án đang sửa.
 function selectClassOf(cls) {
   if (!cls || String(cls.id) === lastClass) return true;
-  if (!confirmDiscard()) return false;
+  saveBeforeSwitch();
   syncClass(cls.id);
   return true;
 }
@@ -553,6 +660,10 @@ acBox.addEventListener('mousedown', e => {
   const d = e.target.closest('[data-i]'); if (d) acChoose(+d.dataset.i);
 });
 window.addEventListener('scroll', () => { if (!acBox.hidden && acInput) acShow(acInput); }, { passive: true });
+// Bóng mờ dưới thanh lớp khi nó đang dính ở mép trên
+const stickyTop = $('#stickyTop');
+const markStuck = () => stickyTop.classList.toggle('stuck', stickyTop.getBoundingClientRect().top <= 0 && scrollY > 0);
+window.addEventListener('scroll', markStuck, { passive: true });
 
 // ---------- hàng đợi ----------
 const IMAGE_EXT = /\.(jpe?g|png|webp|heic|heif|bmp|gif)$/i;
@@ -600,7 +711,8 @@ function updateStartBtn() {
   b.textContent = n ? `▶ Bắt đầu chấm (${n} bài)` : '▶ Bắt đầu chấm';
 }
 
-$('#startBtn').addEventListener('click', () => {
+$('#startBtn').addEventListener('click', async () => {
+  await saveAnswers();   // chấm theo đáp án mới nhất đang gõ
   // card mới nằm trên cùng -> chấm từ bài thả trước
   waitingCards().reverse().forEach(c => enqueue(c, false));
   updateStartBtn();
@@ -646,6 +758,7 @@ function pump() {
 
 async function grade({ card, force }) {
   card._state = 'grading';
+  await saveAnswers();   // server chấm theo đáp án đã lưu -> lưu xong rồi mới gửi bài
   const body = $('.body', card);
   body.innerHTML = '<div class="spinner">Đang chấm…</div>';
   $('.meta', card).innerHTML = '';
@@ -681,7 +794,7 @@ function createCard({ file, kind, name, classId = '', className = '', student = 
     : `<select class="card-cls" disabled><option>${esc(className || 'Không chọn lớp')}</option></select>`;
   card.innerHTML = `
     <div class="card-head">
-      <span class="tag">${kind === 'speaking' ? 'Phát âm' : 'Ngữ pháp'}</span>
+      <span class="tag k-${kind}">${kind === 'speaking' ? 'Phát âm' : 'Ngữ pháp'}</span>
       <span class="name" title="${esc(name)}">${esc(name)}</span>
       ${clsCtl}
       <input type="text" class="student" placeholder="Tên học sinh (tuỳ chọn)" value="${esc(student)}">
@@ -700,7 +813,7 @@ function createCard({ file, kind, name, classId = '', className = '', student = 
   }, 700);
   $('.card-cls', card).onchange = e => {
     if (card._source !== 'upload') { enqueue(card, false); return; }
-    if (!confirmDiscard()) { e.target.value = lastClass; return; }
+    saveBeforeSwitch();
     syncClass(e.target.value);
   };
   $('.student', card).oninput = e => {
@@ -972,7 +1085,7 @@ async function loadHistory() {
   $('#hBody').innerHTML = rows.map(r => `
     <tr data-id="${r.id}">
       <td>${fmtDate(r.created_at)}</td>
-      <td><span class="tag">${r.kind === 'speaking' ? 'Phát âm' : 'Ngữ pháp'}</span>${r.model ? `<br><span class="muted">${esc(r.model)}</span>` : ''}</td>
+      <td><span class="tag k-${r.kind}">${r.kind === 'speaking' ? 'Phát âm' : 'Ngữ pháp'}</span>${r.model ? `<br><span class="muted">${esc(r.model)}</span>` : ''}</td>
       <td>${esc(r.class_name || '—')}${r.has_answer ? ' ✓' : ''}</td>
       <td>${r.student ? `<b>${esc(r.student)}</b><br>` : ''}<span class="muted">${esc(r.filename)}</span></td>
       <td class="sum" title="${esc(r.summary)}">${esc(r.summary)}</td>
@@ -1084,7 +1197,7 @@ pollInbox();
 setInterval(() => { if (!document.hidden && (ibRunning || ibBusy)) pollInbox(); }, 5000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) pollInbox(); });
 // classes.json có thể vừa đổi (git pull): nạp lại danh sách lớp khi quay lại tab, trừ khi đang sửa đáp án dở
-document.addEventListener('visibilitychange', () => { if (!document.hidden && !ansDirty) loadClasses(); });
+document.addEventListener('visibilitychange', () => { if (document.hidden) saveAnswers({ keepalive: true }); else if (!ansDirty) loadClasses(); });
 
 // ---------- trạng thái model ----------
 const hhmm = iso => iso ? new Date(iso).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' }) : '';
