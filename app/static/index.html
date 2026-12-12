@@ -229,7 +229,8 @@ window.addEventListener('dragenter', e => {
 });
 window.addEventListener('dragover', e => {
   if (!acceptsDrag(e)) return;
-  e.preventDefault(); e.dataTransfer.dropEffect = 'copy';
+  // Không ép dropEffect: nguồn kéo chỉ cho phép "move"/"link" (trình quản lý file, Zalo...) sẽ bị Chrome chặn thả
+  e.preventDefault();
 });
 window.addEventListener('dragleave', e => {
   if (!acceptsDrag(e)) return;

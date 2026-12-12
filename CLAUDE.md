@@ -115,7 +115,7 @@ docker build -t zalo-grader-test . && docker run --rm -v "$PWD":/repo -w /repo z
 ## Lưu ý
 
 - Gói Gemini miễn phí dùng dữ liệu gửi lên để cải thiện sản phẩm, trong đó có giọng nói của trẻ em. Đã ghi lưu ý trong README.
-- Kéo thả: **cả cửa sổ** nhận file (listener ở `window`, lớp phủ `#dropOverlay`, đếm `dragDepth` để không nhấp nháy). Trước đây chỉ khung nét đứt nhận nên thả lệch là bị bỏ qua im lặng. Loại file đoán theo đuôi khi `file.type` rỗng; file 0 byte và kéo không kèm file (vd từ cửa sổ Zalo) có thông báo. Card kéo thả nằm ngay dưới thanh chọn lớp, trên khu vực thư mục theo dõi và lịch sử.
+- Kéo thả: **cả cửa sổ** nhận file (listener ở `window`, lớp phủ `#dropOverlay`, đếm `dragDepth` để không nhấp nháy). **Không** gán `dataTransfer.dropEffect`: nguồn kéo chỉ cho phép move/link (trình quản lý file, Zalo...) sẽ bị Chrome chặn thả (lỗi đã gặp ở 0c31124). Trước đây chỉ khung nét đứt nhận nên thả lệch là bị bỏ qua im lặng. Loại file đoán theo đuôi khi `file.type` rỗng; file 0 byte và kéo không kèm file (vd từ cửa sổ Zalo) có thông báo. Card kéo thả nằm ngay dưới thanh chọn lớp, trên khu vực thư mục theo dõi và lịch sử.
 - `navigator.clipboard.write` (copy ảnh) chỉ chạy trên `localhost` hoặc HTTPS.
 - Thư mục theo dõi (`bai-nop/`, đã gitignore) cũng chứa bài của học sinh. Container chạy bằng root nên trên Linux file trong `da-cham/` thuộc root.
 - Thư mục `data/` (volume Docker `./data:/srv/data`, đã gitignore) chứa tên, ảnh bài làm và nhận xét của học sinh. Chỉ nằm trên máy giáo viên.

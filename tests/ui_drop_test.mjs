@@ -27,8 +27,9 @@ await page.waitForTimeout(800);
 
 const cards = () => page.evaluate(() => document.querySelectorAll('#cards .card').length);
 const overlayShown = () => page.evaluate(() => { const el = document.querySelector('#dropOverlay'); return !!el && !el.hidden; });
-async function drop(x, y, files, { items = [] } = {}) {
-  const data = { items, files, dragOperationsMask: 1 };
+// dragOperationsMask: copy=1, link=2, move=16. Nguồn thật (trình quản lý file, Zalo...) có thể chỉ cho phép move/link.
+async function drop(x, y, files, { items = [], mask = 1 } = {}) {
+  const data = { items, files, dragOperationsMask: mask };
   await cdp.send('Input.dispatchDragEvent', { type: 'dragEnter', x, y, data });
   await cdp.send('Input.dispatchDragEvent', { type: 'dragOver', x, y, data });
   const during = await overlayShown();
@@ -40,6 +41,12 @@ const center = sel => page.$eval(sel, el => { el.scrollIntoView({ block: 'center
 
 let failed = 0;
 const check = (name, ok, info = '') => { console.log(`${ok ? 'PASS' : 'FAIL'} ${name}${info ? ' · ' + info : ''}`); if (!ok) failed++; };
+
+for (const [name, mask] of [['link', 2], ['move', 16], ['copy|link|move', 19]]) {
+  const before = await cards();
+  await drop(...await center('#drop'), [mk('mask-' + mask + '.png')], { mask });
+  check(`nguồn kéo chỉ cho phép ${name}`, await cards() === before + 1);
+}
 
 let n = await cards();
 const shown = await drop(...await center('#drop'), [mk('A.png')]);
