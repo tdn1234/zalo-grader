@@ -28,7 +28,7 @@ Nếu muốn thử giao diện mà chưa có key, đặt `MOCK_GEMINI=1` trong f
 ## Cách dùng hằng ngày
 
 1. Lưu video hoặc ảnh từ Zalo về máy. Nên đặt tên file theo tên học sinh, ví dụ `An_lop3.mp4`.
-2. Kéo thả nhiều file vào trang cùng lúc. Ứng dụng chấm mỗi lần 2 bài.
+2. Kéo thả nhiều file vào **bất kỳ đâu trên trang** (khi kéo vào sẽ hiện khung "Thả file vào đây để chấm"), hoặc bấm vào khung nét đứt để chọn file. Ứng dụng chấm mỗi lần 2 bài.
 3. **Bài phát âm:**
    - Nghe lại đoạn audio.
    - Xem dòng "Gemini nghe được" để kiểm tra Gemini có nghe nhầm không.
@@ -57,7 +57,7 @@ Nếu muốn thử giao diện mà chưa có key, đặt `MOCK_GEMINI=1` trong f
 | Muốn đổi | Sửa ở đâu |
 |---|---|
 | Giọng văn, độ dài, cách xưng hô, tiêu chí chấm | `app/prompts.py` |
-| Model Gemini, số bài chấm cùng lúc, số ngày lưu kết quả, thư mục theo dõi | `.env` |
+| Danh sách model Gemini (`GEMINI_MODELS`), số bài chấm cùng lúc, số ngày lưu kết quả, thư mục theo dõi | `.env` |
 | Màu, cỡ chữ, vị trí đáp án đỏ trên ảnh | hàm `draw()` trong `app/static/index.html` |
 | Mở cho điện thoại trong cùng mạng wifi | `docker-compose.yml`: đổi thành `"8000:8000"` |
 
@@ -68,6 +68,7 @@ Nếu mở từ điện thoại qua địa chỉ `http://192.168.x.x`, trình du
 - **Dữ liệu trên máy:** đáp án và lịch sử chấm (tên học sinh, ảnh bài làm, nhận xét) nằm trong thư mục `data/` cạnh mã nguồn. Muốn sao lưu thì chép thư mục này. Video không được lưu, chỉ lưu kết quả chấm.
 - **Quyền riêng tư:** ở gói Gemini miễn phí, Google dùng dữ liệu gửi lên để cải thiện sản phẩm, trong đó có giọng nói và bài làm của trẻ em. Muốn tránh điều này thì gắn tài khoản thanh toán cho project trong AI Studio để chuyển sang gói trả phí.
 - **Cần kiểm tra lại trước khi gửi:** Gemini có thể nghe nhầm giọng trẻ em, và vị trí khung đỏ trên chữ viết tay đôi khi bị lệch.
+- **Xoay vòng model:** gói miễn phí tính hạn mức riêng cho từng model Gemini. Khi một model hết lượt, app tự chuyển sang model tiếp theo trong `GEMINI_MODELS` (xem `.env.example`). Bấm nút **Model** ở góc trên để xem model nào còn lượt; hạn mức ngày đặt lại khoảng 15:00 giờ Việt Nam (14:00 vào mùa hè). Mỗi card ghi rõ bài được chấm bằng model nào. Bản "lite" xếp cuối, có thể nghe phát âm kém hơn; thấy kết quả không ổn thì bấm **Chấm lại** khi model tốt có lượt trở lại.
 - **Giới hạn gói miễn phí:** khoảng 30 bài mỗi ngày, mỗi video dưới 20 giây, là dư sức. Nếu gặp lỗi "vượt giới hạn", hãy đợi khoảng một phút rồi bấm **Chấm lại**.
 
 ## Cấu trúc

@@ -136,7 +136,11 @@ async def process(item_id: int) -> None:
         db.inbox_update(item_id, status="graded", result_id=row["id"], path=new_path)
     except gemini.GeminiError as e:
         attempts = item["attempts"] + 1
-        if e.retryable and attempts < MAX_ATTEMPTS:
+        if e.code == 429 and e.retry_at:
+            # tất cả model đều hết lượt: hẹn chấm lại lúc có lượt, không tính vào số lần thử
+            log.warning("Hết lượt tất cả model, hẹn chấm lại %s lúc có lượt", item["path"])
+            db.inbox_update(item_id, status="pending", error=str(e), next_try_at=db.iso_at(e.retry_at + 30))
+        elif e.retryable and attempts < MAX_ATTEMPTS:
             log.warning("Gemini lỗi %s với %s, thử lại sau %d phút", e.code, item["path"], RETRY_MINUTES)
             db.inbox_update(item_id, status="pending", attempts=attempts, error=str(e),
                             next_try_at=db.iso_after(RETRY_MINUTES))

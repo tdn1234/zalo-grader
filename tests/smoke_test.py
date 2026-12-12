@@ -312,6 +312,145 @@ def test_watcher_retry_on_quota():
     assert db.inbox_get(item["id"])["status"] == "graded"
 
 
+class _FakeRes:
+    def __init__(self, parsed):
+        self.parsed, self.text, self.usage_metadata = parsed, "{}", None
+
+
+def _rotation_env(behaviour: dict):
+    """Giả lập API: behaviour[model] = list mã lỗi lần lượt cho mỗi lần gọi (None = thành công)."""
+    from google.genai import errors
+    from pydantic import BaseModel
+
+    from app import gemini
+
+    class Out(BaseModel):
+        ok: bool
+
+    calls = []
+
+    def fake(model, parts, config):
+        calls.append(model)
+        seq = behaviour.get(model, [None])
+        code = seq.pop(0) if len(seq) > 1 else seq[0]
+        if code is None:
+            return _FakeRes(Out(ok=True))
+        if code == "day":
+            raise errors.ClientError(429, {"error": {"code": 429, "status": "RESOURCE_EXHAUSTED", "message": "Quota exceeded",
+                                       "details": [{"violations": [{"quotaId": "GenerateRequestsPerDayPerProjectPerModel-FreeTier"}]}]}})
+        if code == "minute":
+            raise errors.ClientError(429, {"error": {"code": 429, "status": "RESOURCE_EXHAUSTED", "message": "Quota exceeded",
+                                       "details": [{"violations": [{"quotaId": "GenerateRequestsPerMinutePerProjectPerModel-FreeTier"}]},
+                                                   {"@type": "type.googleapis.com/google.rpc.RetryInfo", "retryDelay": "17s"}]}})
+        if code == 404:
+            raise errors.ClientError(404, {"error": {"code": 404, "status": "NOT_FOUND", "message": f"models/{model} is not found for API version v1beta"}})
+        if code == 400:
+            raise errors.ClientError(400, {"error": {"code": 400, "status": "INVALID_ARGUMENT", "message": "Request contains an invalid argument."}})
+        raise errors.ServerError(code, {"error": {"code": code, "status": "UNAVAILABLE", "message": "overloaded"}})
+
+    gemini._state.clear()
+    gemini._call_model = fake
+    gemini.time.sleep = lambda s: None
+    return gemini, Out, calls
+
+
+def test_model_rotation():
+    import time as _t
+
+    from app import gemini
+    real_call, real_models, real_sleep = gemini._call_model, gemini.MODELS, gemini.time.sleep
+    gemini.MODELS = ["m-a", "m-b", "m-c", "m-d"]
+    try:
+        # a hết lượt ngày, b không tồn tại, c lỗi 5xx 2 lần -> d chấm
+        g, Out, calls = _rotation_env({"m-a": ["day"], "m-b": [404], "m-c": [503, 503], "m-d": [None]})
+        _res, usage = g.generate_json(["x"], Out, "sys")
+        assert usage["model"] == "m-d" and calls == ["m-a", "m-b", "m-c", "m-c", "m-d"]
+        st = {m["model"]: m for m in g.models_status()["models"]}
+        assert st["m-a"]["status"] == "day" and abs(st["m-a"]["until"] - g.next_reset()) < 2
+        assert st["m-b"]["status"] == "unavailable" and st["m-c"]["status"] == "server"
+        assert st["m-d"]["status"] == "ready" and st["m-d"]["ok_today"] >= 1 and st["m-a"]["fail_today"] >= 1
+
+        # lần sau bỏ qua các model đang hết lượt, gọi thẳng d
+        calls.clear()
+        g.generate_json(["x"], Out, "sys")
+        assert calls == ["m-d"]
+
+        # hết lượt theo phút: chờ theo retryDelay rồi model dùng lại được
+        g, Out, calls = _rotation_env({"m-a": ["minute", None], "m-b": [None]})
+        assert g.generate_json(["x"], Out, "sys")[1]["model"] == "m-b"
+        until = g._state["m-a"]["until"]
+        assert g._state["m-a"]["status"] == "minute" and 15 < until - _t.time() < 19
+        g._state["m-a"]["until"] = _t.time() - 1
+        assert g.generate_json(["x"], Out, "sys")[1]["model"] == "m-a"
+
+        # tất cả hết lượt -> lỗi 429 kèm giờ có lượt lại, không gọi API thêm lần nào
+        g, Out, calls = _rotation_env({m: ["day"] for m in gemini.MODELS})
+        try:
+            g.generate_json(["x"], Out, "sys"); raise AssertionError("phải lỗi")
+        except g.GeminiError as e:
+            assert e.code == 429 and e.retry_at and "có lượt lại" in str(e)
+        calls.clear()
+        try:
+            g.generate_json(["x"], Out, "sys")
+        except g.GeminiError as e:
+            assert e.retry_at and calls == []
+
+        # lỗi do dữ liệu (400 thường): không đổi model, báo lỗi luôn
+        g, Out, calls = _rotation_env({"m-a": [400]})
+        try:
+            g.generate_json(["x"], Out, "sys"); raise AssertionError("phải lỗi")
+        except g.GeminiError as e:
+            assert e.code == 400 and calls == ["m-a"]
+    finally:
+        gemini._call_model, gemini.MODELS, gemini.time.sleep = real_call, real_models, real_sleep
+        gemini._state.clear()
+
+
+def test_models_env_and_api():
+    from app import gemini
+
+    os.environ.pop("GEMINI_MODELS", None)
+    os.environ["GEMINI_MODEL"] = "gemini-flash-latest"            # .env cũ: không được chặn xoay vòng
+    assert gemini._models_from_env()[0] == "gemini-3.8-flash" and len(gemini._models_from_env()) == 7
+    os.environ["GEMINI_MODEL"] = "gemini-3.6-flash"               # đặt riêng: lên đầu, không trùng
+    ms = gemini._models_from_env()
+    assert ms[0] == "gemini-3.6-flash" and ms.count("gemini-3.6-flash") == 1
+    os.environ["GEMINI_MODELS"] = "x-1, x-2 ,x-1"
+    assert gemini._models_from_env() == ["x-1", "x-2"]
+    os.environ.pop("GEMINI_MODELS"); os.environ.pop("GEMINI_MODEL")
+
+    s = client.get("/api/models").json()
+    assert s["reset_at"] and [m["model"] for m in s["models"]] == gemini.MODELS
+    assert client.get("/api/history").json()[0]["model"] == "mock"
+
+
+def test_watcher_waits_when_all_exhausted():
+    import time as _t
+
+    from app import db, gemini, service, watcher
+
+    root = watcher.INBOX_DIR
+    (root / "k5" / "Mai.jpg").write_bytes(make_image())
+    real = service.grade
+    at = _t.time() + 3600
+
+    async def exhausted(*a, **k):
+        raise gemini.GeminiError("Hết lượt tất cả model Gemini, có lượt lại khoảng 15:00.", 429, at)
+    service.grade = exhausted
+    try:
+        _tick_and_wait()     # lần đầu chỉ ghi nhận file, chưa chấm
+        for _ in range(4):   # nhiều lần quét vẫn chỉ chờ, không chuyển sang lỗi
+            _tick_and_wait()
+            it = db.inbox_find_open("k5/Mai.jpg")
+            assert it["status"] == "pending" and it["next_try_at"] > db.iso_after(50)  # hẹn đúng giờ có lượt
+            if it["next_try_at"]:
+                db.inbox_update(it["id"], next_try_at="")
+    finally:
+        service.grade = real
+    it = db.inbox_find_open("k5/Mai.jpg")
+    assert it["status"] == "pending" and it["attempts"] == 0 and "có lượt lại" in it["error"]
+
+
 if __name__ == "__main__":
     tests = [v for k, v in list(globals().items()) if k.startswith("test_")]
     for t in tests:

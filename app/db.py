@@ -56,6 +56,13 @@ CREATE TABLE IF NOT EXISTS inbox (
     updated_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_inbox_status ON inbox(status);
+CREATE TABLE IF NOT EXISTS model_usage (   -- số lần gọi mỗi model theo ngày hạn mức (giờ Thái Bình Dương)
+    day TEXT NOT NULL,
+    model TEXT NOT NULL,
+    ok INTEGER NOT NULL DEFAULT 0,
+    fail INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (day, model)
+);
 """
 
 
@@ -211,7 +218,7 @@ def delete_result(result_id: int) -> bool:
 
 
 def history(kind: str = "", class_name: str = "", q: str = "", limit: int = 200) -> list[dict]:
-    sql = "SELECT id, kind, class_name, student, filename, answer != '' AS has_answer, result, created_at " \
+    sql = "SELECT id, kind, class_name, student, filename, answer != '' AS has_answer, result, usage, created_at " \
           "FROM results WHERE created_at >= ?"
     args: list = [_cutoff()]
     if kind:
@@ -230,12 +237,14 @@ def history(kind: str = "", class_name: str = "", q: str = "", limit: int = 200)
         d["summary"] = (res.get("transcript") if d["kind"] == "speaking"
                         else f"{res.get('task_summary', '')} · {len(res.get('corrections', []))} lỗi")
         d["has_answer"] = bool(d["has_answer"])
+        d["model"] = (json.loads(d.pop("usage") or "{}") or {}).get("model", "")
         out.append(d)
     return out
 
 
 def purge_expired() -> int:
     with _conn() as con:
+        con.execute("DELETE FROM model_usage WHERE day < ?", ((_now() - timedelta(days=7)).strftime("%Y-%m-%d"),))
         con.execute("DELETE FROM inbox WHERE created_at < ? AND status != 'grading'", (_cutoff(),))
         return con.execute("DELETE FROM results WHERE created_at < ?", (_cutoff(),)).rowcount
 
@@ -303,6 +312,23 @@ def inbox_reset_grading() -> None:
     """Khi khởi động: bài đang chấm dở (app bị tắt giữa chừng) quay lại hàng chờ."""
     with _conn() as con:
         con.execute("UPDATE inbox SET status = 'pending' WHERE status = 'grading'")
+
+
+def model_usage_add(day: str, model: str, ok: bool) -> None:
+    col = "ok" if ok else "fail"
+    with _conn() as con:
+        con.execute(f"INSERT INTO model_usage(day, model, {col}) VALUES (?, ?, 1) "
+                    f"ON CONFLICT(day, model) DO UPDATE SET {col} = {col} + 1", (day, model))
+
+
+def model_usage_get(day: str) -> dict[str, dict]:
+    with _conn() as con:
+        rows = con.execute("SELECT model, ok, fail FROM model_usage WHERE day = ?", (day,)).fetchall()
+    return {r["model"]: {"ok": r["ok"], "fail": r["fail"]} for r in rows}
+
+
+def iso_at(epoch: float) -> str:
+    return _iso(datetime.fromtimestamp(epoch, timezone.utc))
 
 
 def iso_after(minutes: float) -> str:

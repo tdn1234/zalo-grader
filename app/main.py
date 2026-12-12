@@ -84,7 +84,22 @@ def _response(row: dict, cached: bool) -> dict:
 
 @app.get("/api/health")
 def health():
-    return {"ok": True, "model": gemini.MODEL, "mock": gemini.MOCK, "retention_days": db.RETENTION_DAYS}
+    return {"ok": True, "model": gemini.MODEL, "models": gemini.MODELS, "mock": gemini.MOCK,
+            "retention_days": db.RETENTION_DAYS}
+
+
+def _iso(epoch: float | None) -> str | None:
+    return datetime.fromtimestamp(epoch, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ") if epoch else None
+
+
+@app.get("/api/models")
+def models():
+    """Trạng thái xoay vòng model: sẵn sàng / hết lượt đến mấy giờ / không dùng được, số lần gọi hôm nay."""
+    s = gemini.models_status()
+    for m in s["models"]:
+        m["until"] = _iso(m["until"])
+    s["reset_at"] = _iso(s["reset_at"])
+    return s
 
 
 # ---------- lớp + đáp án ----------

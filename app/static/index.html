@@ -10,10 +10,22 @@
   body { margin:0; font:15px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; background:var(--bg); color:#1d2939; }
   header { background:#fff; border-bottom:1px solid var(--line); padding:14px 20px; display:flex; align-items:center; gap:12px; }
   header h1 { font-size:18px; margin:0; }
+  header { position:relative; }
   header .status { margin-left:auto; font-size:13px; color:var(--muted); }
+  .mdl-btn { font-size:13px; padding:4px 10px; }
+  .mdl-btn.warn { border-color:#fdb022; color:#b54708; }
+  .mdl-btn.bad { border-color:var(--red); color:var(--red); }
+  .mdl-pop { position:absolute; right:20px; top:52px; z-index:10; background:#fff; border:1px solid var(--line); border-radius:10px; box-shadow:0 8px 24px rgba(16,24,40,.12); padding:10px 12px; width:min(560px, 95vw); font-size:13px; }
+  .mdl-pop table { width:100%; border-collapse:collapse; }
+  .mdl-pop td, .mdl-pop th { text-align:left; padding:4px 6px; border-bottom:1px solid var(--line); }
+  .mdl-pop .ready { color:var(--ok); } .mdl-pop .wait { color:#b54708; } .mdl-pop .off { color:var(--red); }
   main { max-width:1100px; margin:0 auto; padding:20px; }
   .drop { display:block; border:2px dashed #b9c0cc; border-radius:12px; background:#fff; padding:28px; text-align:center; cursor:pointer; transition:.15s; }
   .drop.over { border-color:#2e6bd6; background:#eef4ff; }
+  .drop-overlay { position:fixed; inset:0; z-index:50; background:rgba(46,107,214,.12); backdrop-filter:blur(1px);
+    display:flex; align-items:center; justify-content:center; pointer-events:none; }
+  .drop-overlay[hidden] { display:none; }
+  .drop-overlay div { background:#fff; border:3px dashed #2e6bd6; border-radius:16px; padding:36px 56px; font-size:20px; font-weight:600; color:#2e6bd6; box-shadow:0 10px 30px rgba(16,24,40,.15); }
   .drop strong { display:block; font-size:16px; margin-bottom:4px; }
   .drop small { color:var(--muted); }
   .classbar { display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-top:12px; }
@@ -84,12 +96,14 @@
 <header>
   <h1>Chấm bài tiếng Anh</h1>
   <span class="status" id="status"></span>
+  <button id="mdlBtn" class="mdl-btn" title="Trạng thái xoay vòng model Gemini">Model…</button>
+  <div class="mdl-pop" id="mdlPop" hidden></div>
 </header>
 <main>
   <label class="drop" id="drop">
-    <strong>Kéo thả video / ảnh bài làm vào đây</strong>
+    <strong>Kéo thả video / ảnh bài làm vào bất kỳ đâu trên trang, hoặc bấm vào đây để chọn file</strong>
     <small>Video, audio → chấm phát âm · Ảnh → chấm ngữ pháp · Mỗi file là một bài, có thể chọn nhiều file cùng lúc</small>
-    <input type="file" id="picker" multiple accept="video/*,audio/*,image/*" hidden>
+    <input type="file" id="picker" multiple accept="video/*,audio/*,image/*,.heic,.heif,.mov,.3gp,.amr" hidden>
   </label>
   <div class="classbar">
     <label>Lớp: <select id="clsSel"></select></label>
@@ -110,6 +124,12 @@
       <button id="clsAdd">+ Thêm lớp</button><button id="clsRename">Đổi tên lớp</button><button id="clsDel">Xoá lớp</button>
     </div>
   </div>
+
+  <div class="toolbar">
+    <span id="counter"></span><span id="tokens"></span>
+    <button id="clear">Xoá tất cả</button>
+  </div>
+  <div class="cards" id="cards"></div>
 
   <section class="panel inbox" id="inbox">
     <div class="row" style="margin-top:0">
@@ -135,13 +155,9 @@
       <tbody id="hBody"></tbody></table>
   </details>
 
-  <div class="toolbar">
-    <span id="counter"></span><span id="tokens"></span>
-    <button id="clear">Xoá tất cả</button>
-  </div>
-  <div class="cards" id="cards"></div>
 </main>
 <div class="toast" id="toast"></div>
+<div class="drop-overlay" id="dropOverlay" hidden><div>Thả file vào đây để chấm</div></div>
 
 <script>
 const $ = (s, el=document) => el.querySelector(s);
@@ -166,7 +182,8 @@ async function api(url, opts = {}) {
   return data;
 }
 const sendJson = (method, body) => ({ method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-function toast(t) { const el = $('#toast'); el.textContent = t; el.classList.add('show'); setTimeout(() => el.classList.remove('show'), 1800); }
+let toastTimer;
+function toast(t, ms = 1800) { const el = $('#toast'); el.textContent = t; el.classList.add('show'); clearTimeout(toastTimer); toastTimer = setTimeout(() => el.classList.remove('show'), ms); }
 function updateCounter() { $('#counter').textContent = total ? `Đã chấm ${done}/${total}` : ''; }
 const fmt = n => Number(n || 0).toLocaleString('vi-VN');
 const fmtDate = iso => iso ? new Date(iso).toLocaleString('vi-VN', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '';
@@ -193,15 +210,41 @@ function usageLine(u, addToSession) {
 
 // ---------- khởi tạo ----------
 fetch('/api/health').then(r => r.json()).then(h => {
-  $('#status').textContent = `Model: ${h.model}${h.mock ? ' · CHẾ ĐỘ GIẢ LẬP' : ''}`;
+  $('#status').textContent = h.mock ? 'CHẾ ĐỘ GIẢ LẬP' : '';
   $('#hInfo').textContent = `(tự xoá sau ${h.retention_days} ngày)`;
 }).catch(() => $('#status').textContent = 'Không kết nối được server');
 
-const drop = $('#drop');
 $('#picker').addEventListener('change', e => { addFiles(e.target.files); e.target.value = ''; });
-['dragenter','dragover'].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.add('over'); }));
-['dragleave','drop'].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.remove('over'); }));
-drop.addEventListener('drop', e => addFiles(e.dataTransfer.files));
+
+// Kéo thả: cả cửa sổ đều nhận file (trước đây chỉ khung nét đứt nhận, thả lệch ra ngoài là bị bỏ qua)
+const dragTypes = e => [...(e.dataTransfer?.types || [])];
+const isEditable = el => el instanceof Element && !!el.closest('textarea, input, [contenteditable="true"]');
+// Kéo file từ máy -> có 'Files'. Kéo từ cửa sổ khác (vd Zalo) đôi khi chỉ có link, không có file.
+const acceptsDrag = e => dragTypes(e).includes('Files') || (dragTypes(e).includes('text/uri-list') && !isEditable(e.target));
+let dragDepth = 0;
+const overlay = on => { $('#dropOverlay').hidden = !on; };
+window.addEventListener('dragenter', e => {
+  if (!acceptsDrag(e)) return;
+  e.preventDefault(); dragDepth++; overlay(true);
+});
+window.addEventListener('dragover', e => {
+  if (!acceptsDrag(e)) return;
+  e.preventDefault(); e.dataTransfer.dropEffect = 'copy';
+});
+window.addEventListener('dragleave', e => {
+  if (!acceptsDrag(e)) return;
+  dragDepth = Math.max(0, dragDepth - 1);
+  if (!dragDepth) overlay(false);
+});
+window.addEventListener('drop', e => {
+  if (!acceptsDrag(e)) return;
+  e.preventDefault(); dragDepth = 0; overlay(false);
+  const files = e.dataTransfer.files;
+  if (!files || !files.length) { toast('Không nhận được file. Hãy lưu file về máy rồi kéo từ thư mục vào.', 4000); return; }
+  addFiles(files);
+});
+// kéo ra khỏi cửa sổ hoặc bấm Esc giữa chừng
+window.addEventListener('dragend', () => { dragDepth = 0; overlay(false); });
 $('#clear').addEventListener('click', () => {
   $('#cards').innerHTML = ''; total = done = 0;
   sessionTokens = { input: 0, output: 0, thinking: 0, total: 0 };
@@ -293,14 +336,32 @@ $('#clsDel').onclick = async () => {
 };
 
 // ---------- hàng đợi ----------
+const IMAGE_EXT = /\.(jpe?g|png|webp|heic|heif|bmp|gif)$/i;
+const MEDIA_EXT = /\.(mp4|mov|m4v|3gp|webm|mkv|avi|mp3|m4a|aac|wav|ogg|opus|amr|flac)$/i;
+// Trình duyệt đôi khi không biết loại file (.heic, .mov, .3gp...) -> đoán theo đuôi file
+function kindOf(file) {
+  if (file.type.startsWith('image/') || IMAGE_EXT.test(file.name)) return 'grammar';
+  if (file.type.startsWith('video/') || file.type.startsWith('audio/') || MEDIA_EXT.test(file.name)) return 'speaking';
+  return null;
+}
+
 function addFiles(list) {
+  const skipped = [];
+  let added = 0;
   for (const file of list) {
-    const kind = file.type.startsWith('image/') || /\.(heic|heif)$/i.test(file.name) ? 'grammar'
-               : (file.type.startsWith('video/') || file.type.startsWith('audio/')) ? 'speaking' : null;
-    if (!kind) { toast(`Bỏ qua ${file.name}: không phải video/ảnh`); continue; }
+    const kind = kindOf(file);
+    if (!kind) { skipped.push(`${file.name} (không phải video/ảnh)`); continue; }
+    if (!file.size) { skipped.push(`${file.name} (file rỗng, có thể chưa tải xong)`); continue; }
     const card = createCard({ file, kind, name: file.name, classId: lastClass });
     $('#cards').prepend(card);
     enqueue(card, false);
+    added++;
+  }
+  if (added) {
+    toast(`Đã nhận ${added} file` + (skipped.length ? `, bỏ qua ${skipped.length}: ${skipped.join(', ')}` : ''), skipped.length ? 4000 : 1800);
+    $('.toolbar').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  } else if (skipped.length) {
+    toast('Bỏ qua: ' + skipped.join(', '), 4000);
   }
 }
 
@@ -331,8 +392,10 @@ async function grade({ card, force }) {
     const data = await api(`/api/${card._kind}`, { method: 'POST', body: fd });
     showResult(card, data);
     if ($('#history').open) loadHistory();
+    loadModels();
   } catch (e) {
     body.innerHTML = `<div class="error">${esc(e.message)}</div>`;
+    loadModels();
   } finally {
     $('.retry', card).disabled = false;
   }
@@ -376,7 +439,8 @@ function createCard({ file, kind, name, classId = '', className = '', student = 
 function showResult(card, d) {
   card._resultId = d.id;
   if (d.student && !$('.student', card).value) $('.student', card).value = d.student;
-  const ans = d.answer ? `theo đáp án lớp <b>${esc(d.class_name)}</b>` : (d.class_name ? `lớp ${esc(d.class_name)}, chưa có đáp án → Gemini tự chấm` : 'không dùng đáp án');
+  const mdl = d.usage?.model ? ` · chấm bằng <b>${esc(d.usage.model)}</b>` : '';
+  const ans = (d.answer ? `theo đáp án lớp <b>${esc(d.class_name)}</b>` : (d.class_name ? `lớp ${esc(d.class_name)}, chưa có đáp án → Gemini tự chấm` : 'không dùng đáp án')) + mdl;
   const note = card._note ? `<br><span class="warn">⚠ ${esc(card._note)}</span>` : '';
   $('.meta', card).innerHTML = card._source === 'inbox'
     ? `Từ thư mục · chấm lúc ${fmtDate(d.created_at)} · ${ans}${note}`
@@ -521,7 +585,7 @@ async function loadHistory() {
   $('#hBody').innerHTML = rows.map(r => `
     <tr data-id="${r.id}">
       <td>${fmtDate(r.created_at)}</td>
-      <td><span class="tag">${r.kind === 'speaking' ? 'Phát âm' : 'Ngữ pháp'}</span></td>
+      <td><span class="tag">${r.kind === 'speaking' ? 'Phát âm' : 'Ngữ pháp'}</span>${r.model ? `<br><span class="muted">${esc(r.model)}</span>` : ''}</td>
       <td>${esc(r.class_name || '—')}${r.has_answer ? ' ✓' : ''}</td>
       <td>${r.student ? `<b>${esc(r.student)}</b><br>` : ''}<span class="muted">${esc(r.filename)}</span></td>
       <td class="sum" title="${esc(r.summary)}">${esc(r.summary)}</td>
@@ -632,6 +696,34 @@ pollInbox();
 // Chỉ hỏi server khi đang quét hoặc còn bài đang chấm dở; đang dừng thì không làm gì
 setInterval(() => { if (!document.hidden && (ibRunning || ibBusy)) pollInbox(); }, 5000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) pollInbox(); });
+
+// ---------- trạng thái model ----------
+const hhmm = iso => iso ? new Date(iso).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' }) : '';
+async function loadModels() {
+  let s;
+  try { s = await api('/api/models'); } catch { return; }
+  const ready = s.models.filter(m => m.status === 'ready').length;
+  const btn = $('#mdlBtn');
+  const first = s.models.find(m => m.status === 'ready');
+  btn.textContent = s.mock ? 'Model: giả lập' : ready ? `Model: ${first.model} · ${ready}/${s.models.length} sẵn sàng ▾` : 'Hết lượt tất cả model ▾';
+  btn.classList.toggle('bad', !s.mock && !ready);
+  btn.classList.toggle('warn', !s.mock && ready > 0 && ready < s.models.length);
+  const label = m => ({
+    ready: '<span class="ready">Sẵn sàng</span>',
+    minute: `<span class="wait">Hết lượt theo phút, đến ${hhmm(m.until)}</span>`,
+    day: `<span class="wait">Hết lượt hôm nay, có lại lúc ${hhmm(m.until)}</span>`,
+    server: `<span class="wait">Server bận, thử lại lúc ${hhmm(m.until)}</span>`,
+    unavailable: '<span class="off">Không dùng được (bỏ qua đến khi khởi động lại app)</span>',
+  }[m.status] || m.status);
+  $('#mdlPop').innerHTML = `<div class="muted" style="margin-bottom:6px">Thứ tự thử: trên xuống dưới. Model hết lượt thì tự chuyển sang model tiếp theo. Hạn mức ngày đặt lại lúc ${hhmm(s.reset_at)}.</div>
+    <table><thead><tr><th>Model</th><th>Trạng thái</th><th>Hôm nay</th></tr></thead><tbody>
+    ${s.models.map(m => `<tr title="${esc(m.error)}"><td>${esc(m.model)}</td><td>${label(m)}</td><td>${m.ok_today} ok${m.fail_today ? ` · ${m.fail_today} lỗi` : ''}</td></tr>`).join('')}
+    </tbody></table>`;
+}
+$('#mdlBtn').onclick = e => { e.stopPropagation(); $('#mdlPop').hidden = !$('#mdlPop').hidden; if (!$('#mdlPop').hidden) loadModels(); };
+document.addEventListener('click', e => { if (!$('#mdlPop').contains(e.target)) $('#mdlPop').hidden = true; });
+loadModels();
+setInterval(() => { if (!document.hidden) loadModels(); }, 60000);
 
 loadClasses();
 </script>

@@ -52,16 +52,19 @@ app/main.py        FastAPI; API chấm bài, lớp/đáp án, lịch sử, /api/
 app/db.py          SQLite (data/grader.db, đổi bằng DATA_DIR): classes, results, inbox; cache, history, purge_expired()
 app/service.py     grade(): cache + semaphore MAX_CONCURRENCY dùng chung cho upload và thư mục theo dõi
 app/watcher.py     thư mục theo dõi: start()/stop(), scan_once(), process(), run_loop() (tự dừng khi rảnh)
-app/gemini.py      generate_json(): structured output (pydantic schema), retry 429/5xx, MOCK_GEMINI; GeminiError.code/.retryable
+app/gemini.py      generate_json(): structured output (pydantic schema), xoay vòng GEMINI_MODELS khi 429/5xx/model lỗi, MOCK_GEMINI; GeminiError.code/.retryable/.retry_at; models_status()
 app/speaking.py    extract_audio() + grade() + SpeakingResult
 app/grammar.py     prepare_image() + _clean() kẹp toạ độ box + GrammarResult; hỗ trợ HEIC
 app/prompts.py     TẤT CẢ prompt và cách xưng hô (sửa ở đây để đổi giọng văn)
 app/static/index.html  vanilla JS: hàng đợi phía client (2 file cùng lúc), card kết quả, canvas draw(), panel đáp án, lịch sử
 tests/smoke_test.py    kiểm tra endpoint, cache, lịch sử, dọn dữ liệu ở chế độ MOCK (không cần API key, DB tạm)
+tests/ui_drop_test.mjs kéo thả THẬT qua Chrome (CDP Input.dispatchDragEvent) vào nhiều vị trí trên trang; cần server MOCK + playwright-core
 ```
 
 Stack: Python 3.12, FastAPI, google-genai SDK, Pillow (+pillow-heif), ffmpeg, Docker.
-Gemini: **gói miễn phí** của AI Studio, model đặt qua `GEMINI_MODEL` (mặc định `gemini-flash-latest`).
+Gemini: **gói miễn phí** của AI Studio, **xoay vòng nhiều model** qua `GEMINI_MODELS` (danh sách, thử lần lượt). Mặc định: 3.8-flash, 3.7-flash, 3.6-flash, 3.5-flash, 2.5-flash, 3.5-flash-lite, 2.5-flash-lite. `GEMINI_MODEL` cũ chỉ được đưa lên đầu nếu khác `gemini-flash-latest` (alias này chung hạn mức với một model trong danh sách).
+- 429 theo ngày (quotaId chứa `PerDay`) -> bỏ qua model đến nửa đêm giờ Thái Bình Dương (`next_reset()`); 429 theo phút -> bỏ qua theo `retryDelay` (mặc định 60s); 404/403/400 "model not found/not supported" -> bỏ qua đến khi khởi động lại; 5xx -> thử lại 1 lần sau 3s rồi bỏ qua 30s; 400 khác (dữ liệu, API key) -> báo lỗi luôn, không đổi model. Trạng thái model lưu trong bộ nhớ; số lần gọi theo ngày lưu bảng `model_usage`.
+- Tất cả model hết lượt -> `GeminiError(code=429, retry_at=...)`; watcher hẹn `next_try_at` theo `retry_at`, không tính vào số lần thử. `usage.model` = model thực sự đã chấm (hiện trên card, lịch sử). `GET /api/models` + nút "Model" ở header.
 
 ## Chạy
 
@@ -90,7 +93,7 @@ docker build -t zalo-grader-test . && docker run --rm -v "$PWD":/repo -w /repo z
   - Chạy với 3–5 video và ảnh thật.
   - Kiểm tra `message` có đúng định dạng từng dòng, xưng hô đúng, không bịa lỗi.
   - Kiểm tra `box_2d` có khoanh đúng chữ viết tay không (độ lệch, khung quá to hay quá nhỏ).
-  - Kiểm tra tên model `gemini-flash-latest` còn hợp lệ không.
+  - 12/12/2026: key gọi được các model trong danh sách mặc định; đã thử thật: 3.8 và 3.7 hết lượt ngày, xoay sang 3.6-flash chấm được (prompt chữ). Chưa kiểm tra chất lượng chấm của từng model với bài thật.
 
 ## Việc tiếp theo có thể làm
 
@@ -112,6 +115,7 @@ docker build -t zalo-grader-test . && docker run --rm -v "$PWD":/repo -w /repo z
 ## Lưu ý
 
 - Gói Gemini miễn phí dùng dữ liệu gửi lên để cải thiện sản phẩm, trong đó có giọng nói của trẻ em. Đã ghi lưu ý trong README.
+- Kéo thả: **cả cửa sổ** nhận file (listener ở `window`, lớp phủ `#dropOverlay`, đếm `dragDepth` để không nhấp nháy). Trước đây chỉ khung nét đứt nhận nên thả lệch là bị bỏ qua im lặng. Loại file đoán theo đuôi khi `file.type` rỗng; file 0 byte và kéo không kèm file (vd từ cửa sổ Zalo) có thông báo. Card kéo thả nằm ngay dưới thanh chọn lớp, trên khu vực thư mục theo dõi và lịch sử.
 - `navigator.clipboard.write` (copy ảnh) chỉ chạy trên `localhost` hoặc HTTPS.
 - Thư mục theo dõi (`bai-nop/`, đã gitignore) cũng chứa bài của học sinh. Container chạy bằng root nên trên Linux file trong `da-cham/` thuộc root.
 - Thư mục `data/` (volume Docker `./data:/srv/data`, đã gitignore) chứa tên, ảnh bài làm và nhận xét của học sinh. Chỉ nằm trên máy giáo viên.
