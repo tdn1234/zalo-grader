@@ -88,7 +88,8 @@ CREATE TABLE IF NOT EXISTS grading_stats (   -- số liệu so sánh model, gi�
     n_corrections INTEGER NOT NULL DEFAULT 0,
     n_unchecked INTEGER NOT NULL DEFAULT 0,       -- lỗi giáo viên bỏ chọn (AI đánh dấu nhầm)
     n_answer_changed INTEGER NOT NULL DEFAULT 0,  -- đáp án đỏ giáo viên phải sửa
-    message_edited INTEGER NOT NULL DEFAULT 0
+    message_edited INTEGER NOT NULL DEFAULT 0,
+    paid INTEGER NOT NULL DEFAULT 0              -- 1 = chấm bằng key Gemini trả phí (GEMINI_API_KEY_PAID)
 );
 CREATE INDEX IF NOT EXISTS idx_stats_created ON grading_stats(created_at);
 CREATE INDEX IF NOT EXISTS idx_stats_result ON grading_stats(result_id);
@@ -144,6 +145,8 @@ def init() -> None:
             con.execute("ALTER TABLE results ADD COLUMN provider TEXT NOT NULL DEFAULT 'gemini'")
         if "latency_ms" not in cols:
             con.execute("ALTER TABLE results ADD COLUMN latency_ms INTEGER")
+        if "paid" not in {r[1] for r in con.execute("PRAGMA table_info(grading_stats)")}:
+            con.execute("ALTER TABLE grading_stats ADD COLUMN paid INTEGER NOT NULL DEFAULT 0")
         con.executemany("INSERT OR IGNORE INTO prices(model, provider, input_per_m, output_per_m, audio_per_m, note, "
                         "updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)", [(*p, _iso(_now())) for p in DEFAULT_PRICES])
         _migrate_classes(con)
@@ -297,10 +300,10 @@ def save_result(*, kind: str, file_hash: str, answer: str, class_name: str, stud
             mods = usage.get("input_by_modality") or {}
             con.execute(
                 "INSERT INTO grading_stats(result_id, created_at, provider, model, kind, latency_ms, input_tokens, "
-                "output_tokens, thinking_tokens, audio_tokens, n_corrections) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "output_tokens, thinking_tokens, audio_tokens, n_corrections, paid) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (new_id, now, provider, usage.get("model", ""), kind, latency_ms, usage.get("input", 0),
                  usage.get("output", 0), usage.get("thinking", 0), mods.get("AUDIO", 0),
-                 len(result.get("corrections", []))),
+                 len(result.get("corrections", [])), 1 if usage.get("paid") else 0),
             )
     return get_result(new_id)
 

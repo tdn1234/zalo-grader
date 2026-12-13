@@ -96,7 +96,7 @@ class ProviderIn(BaseModel):
 
 @app.get("/api/providers")
 def providers():
-    return {"current": service.get_provider(), "providers": service.providers()}
+    return {"current": service.get_choice(), "providers": service.providers()}
 
 
 @app.put("/api/settings/provider")
@@ -113,7 +113,7 @@ def models(provider: str = ""):
     """Trạng thái model của AI đang chọn: sẵn sàng / hết lượt đến mấy giờ / không dùng được, số lần gọi hôm nay."""
     provider = provider or service.get_provider()
     s = qwen.models_status() if provider == qwen.PROVIDER else gemini.models_status()
-    for m in s["models"]:
+    for m in s["models"] + (s.get("paid") or {}).get("models", []):
         m["until"] = _iso(m["until"])
     s["reset_at"] = _iso(s.get("reset_at"))
     s["provider"] = provider

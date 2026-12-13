@@ -5,7 +5,8 @@ from datetime import datetime, timedelta, timezone
 
 from . import db
 
-GEMINI_PAID = os.getenv("GEMINI_PAID", "0") == "1"  # 0 = gói miễn phí: chi phí thực tế của Gemini là 0
+GEMINI_PAID = os.getenv("GEMINI_PAID", "0") == "1"  # 1 = key chính GEMINI_API_KEY cũng đã bật trả phí
+# Lượt chấm bằng key trả phí dự phòng (grading_stats.paid = 1) luôn tính tiền thật.
 DAILY_ITEMS = 30  # để ước tính chi phí 1 tháng
 
 
@@ -42,7 +43,9 @@ def compute(days: int = 30, kind: str = "") -> dict:
         costs = [cost_usd(r, price) for r in rs]
         n_corr = sum(r["n_corrections"] for r in rs)
         avg_cost = _avg(costs)
-        free = provider == "gemini" and not GEMINI_PAID
+        is_free = lambda r: provider == "gemini" and not GEMINI_PAID and not r.get("paid")  # noqa: E731
+        free = all(is_free(r) for r in rs)
+        n_paid = sum(1 for r in rs if r.get("paid"))
         c = calls.get(model, {})
         total_calls = (c.get("ok") or 0) + (c.get("fail") or 0)
         models.append({
@@ -53,10 +56,12 @@ def compute(days: int = 30, kind: str = "") -> dict:
             "avg_thinking": _avg([r["thinking_tokens"] for r in rs]),
             "has_price": price is not None,
             "cost_per_item": avg_cost,                       # theo bảng giá (nếu trả phí)
-            "actual_cost_total": 0.0 if free else (sum(x for x in costs if x) if avg_cost is not None else None),
+            "actual_cost_total": 0.0 if free else (sum(x for r, x in zip(rs, costs) if x and not is_free(r))
+                                                   if avg_cost is not None else None),
+            "paid_count": n_paid,
             "paid_cost_total": sum(x for x in costs if x) if avg_cost is not None else None,
             "monthly_estimate": avg_cost * DAILY_ITEMS * 30 if avg_cost is not None else None,
-            "free_tier": free,
+            "free_tier": free and not n_paid,
             "calls_ok": c.get("ok", 0), "calls_fail": c.get("fail", 0),
             "fail_rate": (c.get("fail", 0) / total_calls) if total_calls else None,
             "avg_corrections": n_corr / len(rs) if k == "grammar" else None,
@@ -70,7 +75,7 @@ def compute(days: int = 30, kind: str = "") -> dict:
         ms = [m for m in models if m["provider"] == p]
         n = sum(m["count"] for m in ms)
         priced = [m for m in ms if m["paid_cost_total"] is not None]
-        free = p == "gemini" and not GEMINI_PAID
+        free = all(m["free_tier"] for m in ms)
         providers.append({
             "provider": p, "count": n,
             # None = chưa tính được vì model chưa có giá (không hiện "0 USD" gây hiểu nhầm)

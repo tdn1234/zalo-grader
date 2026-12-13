@@ -1,6 +1,10 @@
 """Logic chấm bài dùng chung cho upload (main.py) và thư mục theo dõi (watcher.py).
 
-AI đang chọn (Gemini / Alibaba) lưu trong bộ nhớ: mở lại app luôn về Gemini miễn phí, tránh quên để Alibaba bị tính tiền.
+Lựa chọn AI (dropdown "AI") lưu trong bộ nhớ, mở lại app luôn về mặc định:
+- gemini-auto: Gemini miễn phí, hết lượt thì dùng key trả phí (GEMINI_API_KEY_PAID). Mặc định khi có key trả phí.
+- gemini: chỉ Gemini miễn phí.
+- alibaba: ẩn, chỉ hiện khi ENABLE_ALIBABA=1 (qwen3-vl-plus chấm ảnh kém, 13/12/2026).
+Hai lựa chọn Gemini dùng chung provider "gemini" (cache, lịch sử, thống kê): kết quả như nhau, chỉ khác key.
 """
 import asyncio
 import os
@@ -8,47 +12,75 @@ import time
 
 from fastapi.concurrency import run_in_threadpool
 
-from . import db, grammar, qwen, speaking
+from . import db, gemini, grammar, qwen, speaking
 
 # Gói Gemini miễn phí giới hạn số request/phút: xử lý tối đa N bài cùng lúc (upload + thư mục dùng chung)
 _sem = asyncio.Semaphore(int(os.getenv("MAX_CONCURRENCY", "2")))
 
-PROVIDERS = {
-    "gemini": "Gemini (miễn phí)",
-    qwen.PROVIDER: "Alibaba Qwen (trả phí)",
+AUTO = "gemini-auto"
+CHOICES = {  # id lựa chọn -> (tên hiển thị, provider thật)
+    AUTO: ("Gemini (miễn phí → trả phí khi hết lượt)", "gemini"),
+    "gemini": ("Gemini (chỉ miễn phí)", "gemini"),
+    qwen.PROVIDER: ("Alibaba Qwen (trả phí)", qwen.PROVIDER),
 }
-DEFAULT_PROVIDER = "gemini"
-_provider = DEFAULT_PROVIDER
 
 
-def provider_available(p: str) -> bool:
-    return p == "gemini" or (p == qwen.PROVIDER and qwen.available())
+def _alibaba_enabled() -> bool:
+    return os.getenv("ENABLE_ALIBABA", "0") == "1"
+
+
+def _visible(c: str) -> bool:
+    return c != qwen.PROVIDER or _alibaba_enabled()
+
+
+def choice_available(c: str) -> bool:
+    if c == AUTO:
+        return bool(gemini.PAID_KEY)
+    if c == qwen.PROVIDER:
+        return qwen.available()
+    return c == "gemini"
+
+
+def _reason(c: str) -> str:
+    if choice_available(c):
+        return ""
+    return "Chưa có GEMINI_API_KEY_PAID trong .env" if c == AUTO else "Chưa có DASHSCOPE_API_KEY trong .env"
 
 
 def providers() -> list[dict]:
-    return [{"id": p, "name": name, "available": provider_available(p),
-             "reason": "" if provider_available(p) else "Chưa có DASHSCOPE_API_KEY trong .env"}
-            for p, name in PROVIDERS.items()]
+    return [{"id": c, "name": name, "available": choice_available(c), "reason": _reason(c)}
+            for c, (name, _p) in CHOICES.items() if _visible(c)]
+
+
+_choice = AUTO if choice_available(AUTO) else "gemini"
+gemini.allow_paid = _choice == AUTO
+
+
+def get_choice() -> str:
+    return _choice
 
 
 def get_provider() -> str:
-    return _provider
+    """Provider thật đang dùng (gemini / alibaba), dùng cho cache và trạng thái model."""
+    return CHOICES[_choice][1]
 
 
-def set_provider(p: str) -> str:
-    global _provider
-    if p not in PROVIDERS:
-        raise ValueError(f"Không có AI '{p}'.")
-    if not provider_available(p):
-        raise ValueError("Chưa có API key Alibaba (DASHSCOPE_API_KEY trong .env), chưa dùng được Alibaba.")
-    _provider = p
-    return _provider
+def set_provider(c: str) -> str:
+    """Đổi lựa chọn AI. Trả về id lựa chọn."""
+    global _choice
+    if c not in CHOICES or not _visible(c):
+        raise ValueError(f"Không có AI '{c}'.")
+    if not choice_available(c):
+        raise ValueError(_reason(c) + ", chưa dùng được lựa chọn này.")
+    _choice = c
+    gemini.allow_paid = c == AUTO
+    return _choice
 
 
 async def grade(kind: str, data: bytes, filename: str, cls: dict | None, student: str = "",
                 force: bool = False, provider: str | None = None) -> tuple[dict, bool]:
     """Chấm một file bằng AI đang chọn. Trả về (dòng results, cached). Ném ValueError / gemini.GeminiError."""
-    provider = provider or _provider
+    provider = provider or get_provider()
     answer = cls[db.ANSWER_FIELD[kind]].strip() if cls else ""
     class_name = cls["name"] if cls else ""
     file_hash = db.sha256(data)

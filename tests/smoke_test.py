@@ -391,8 +391,8 @@ def _rotation_env(behaviour: dict):
 
     calls = []
 
-    def fake(model, parts, config):
-        calls.append(model)
+    def fake(model, parts, config, paid=False):
+        calls.append(model + ("@paid" if paid else ""))
         seq = behaviour.get(model, [None])
         code = seq.pop(0) if len(seq) > 1 else seq[0]
         if code is None:
@@ -466,6 +466,69 @@ def test_model_rotation():
     finally:
         gemini._call_model, gemini.MODELS, gemini.time.sleep = real_call, real_models, real_sleep
         gemini._state.clear()
+
+
+def test_paid_fallback():
+    from app import db, gemini, service
+
+    real = (gemini._call_model, gemini.MODELS, gemini.time.sleep, gemini.PAID_KEY, gemini.PAID_MODELS,
+            gemini.PAID_DAILY_LIMIT, gemini.allow_paid)
+    gemini.MODELS, gemini.PAID_MODELS = ["f-a", "f-b"], ["p-a"]
+    try:
+        # chưa có key trả phí: lựa chọn "miễn phí -> trả phí" bị mờ, không chọn được
+        gemini.PAID_KEY = ""
+        ps = {p["id"]: p for p in client.get("/api/providers").json()["providers"]}
+        assert not ps["gemini-auto"]["available"] and "GEMINI_API_KEY_PAID" in ps["gemini-auto"]["reason"]
+        assert client.put("/api/settings/provider", json={"provider": "gemini-auto"}).status_code == 400
+
+        gemini.PAID_KEY = "test-paid-key"
+        assert client.put("/api/settings/provider", json={"provider": "gemini-auto"}).json()["current"] == "gemini-auto"
+        assert gemini.allow_paid and service.get_provider() == "gemini"   # cache/lịch sử dùng chung provider gemini
+
+        # còn lượt miễn phí: không đụng key trả phí
+        g, Out, calls = _rotation_env({"f-a": [None]})
+        assert "paid" not in g.generate_json(["x"], Out, "sys")[1] and calls == ["f-a"]
+
+        # hết lượt miễn phí -> chấm bằng key trả phí, usage đánh dấu paid
+        g, Out, calls = _rotation_env({"f-a": ["day"], "f-b": [503, 503], "p-a": [None]})
+        _r, usage = g.generate_json(["x"], Out, "sys")
+        assert usage["model"] == "p-a" and usage["paid"] is True and calls == ["f-a", "f-b", "f-b", "p-a@paid"]
+        s = client.get("/api/models").json()
+        assert s["paid"]["configured"] and s["paid"]["enabled"] and s["paid"]["used_today"] >= 1
+        assert [m["model"] for m in s["models"]] == ["f-a", "f-b"]   # key trả phí không lẫn vào bảng miễn phí
+
+        # vượt giới hạn trả phí trong ngày -> báo hết lượt như cũ, không gọi key trả phí
+        gemini.PAID_DAILY_LIMIT = g.paid_used_today()
+        calls.clear()
+        try:
+            g.generate_json(["x"], Out, "sys"); raise AssertionError("phải lỗi")
+        except g.GeminiError as e:
+            assert e.code == 429 and "bài trả phí hôm nay" in str(e) and "p-a@paid" not in calls
+        gemini.PAID_DAILY_LIMIT = 50
+
+        # chọn "chỉ miễn phí": hết lượt thì báo lỗi, không dùng key trả phí
+        client.put("/api/settings/provider", json={"provider": "gemini"})
+        assert not gemini.allow_paid
+        g, Out, calls = _rotation_env({"f-a": ["day"], "f-b": ["day"], "p-a": [None]})
+        try:
+            g.generate_json(["x"], Out, "sys"); raise AssertionError("phải lỗi")
+        except g.GeminiError as e:
+            assert e.code == 429 and calls == ["f-a", "f-b"]
+
+        # thống kê: bài trả phí tính tiền thật, bài miễn phí = 0
+        client.put("/api/prices/st-model", json={"input_per_m": 1.0, "output_per_m": 1.0, "provider": "gemini"})
+        u = {"input": 1000, "output": 0, "thinking": 0, "model": "st-model", "provider": "gemini"}
+        rows = [db.save_result(kind="speaking", file_hash=h, answer="", class_name="", student="", filename="a.mp3",
+                               result={}, usage=uu, latency_ms=10) for h, uu in (("h1", u), ("h2", {**u, "paid": True}))]
+        m = next(x for x in client.get("/api/stats?days=7&kind=speaking").json()["models"] if x["model"] == "st-model")
+        assert m["count"] == 2 and m["paid_count"] == 1 and not m["free_tier"] and abs(m["actual_cost_total"] - 0.001) < 1e-9
+        for r in rows:
+            db.delete_result(r["id"])   # không để lại trong lịch sử cho test sau
+    finally:
+        (gemini._call_model, gemini.MODELS, gemini.time.sleep, gemini.PAID_KEY, gemini.PAID_MODELS,
+         gemini.PAID_DAILY_LIMIT, gemini.allow_paid) = real
+        gemini._state.clear()
+        service._choice = "gemini"
 
 
 def test_models_env_and_api():
@@ -613,8 +676,13 @@ def test_qwen_rotation_and_errors():
 def test_provider_switch_cache_and_stats():
     from app import service
 
-    assert client.get("/api/providers").json()["current"] == "gemini"      # mặc định
+    assert client.get("/api/providers").json()["current"] == "gemini"      # mặc định khi chưa có key trả phí
     assert client.put("/api/settings/provider", json={"provider": "openai"}).status_code == 400
+    # Alibaba ẩn khỏi danh sách trừ khi ENABLE_ALIBABA=1
+    assert "alibaba" not in [p["id"] for p in client.get("/api/providers").json()["providers"]]
+    assert client.put("/api/settings/provider", json={"provider": "alibaba"}).status_code == 400
+    os.environ["ENABLE_ALIBABA"] = "1"
+    assert "alibaba" in [p["id"] for p in client.get("/api/providers").json()["providers"]]
     img = Image.new("RGB", (1000, 800), "#fafafa"); buf = io.BytesIO(); img.save(buf, format="JPEG")
     data = buf.getvalue()
     post = lambda: client.post("/api/grammar", files={"file": ("so-sanh.jpg", data, "image/jpeg")}).json()  # noqa: E731
@@ -644,6 +712,7 @@ def test_provider_switch_cache_and_stats():
         assert "gemini-3.8-flash" in {p["model"] for p in client.get("/api/prices").json()["prices"]}
     finally:
         service.set_provider("gemini")
+        os.environ.pop("ENABLE_ALIBABA", None)
 
 
 def test_db_migration_old_results_table():

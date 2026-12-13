@@ -142,7 +142,7 @@ async function load() {
   const days = $('#days').value, kind = $('#kind').value;
   let s;
   try { s = await api(`/api/stats?days=${days}&kind=${kind}`); } catch (e) { toast(e.message); return; }
-  $('#info').textContent = s.gemini_paid ? '' : 'Gemini đang dùng gói miễn phí: chi phí thực tế = 0.';
+  $('#info').textContent = s.gemini_paid ? '' : 'Gemini: bài chấm bằng key miễn phí có chi phí thực tế = 0, chỉ bài chấm bằng key trả phí dự phòng mới tính tiền.';
   const byP = Object.fromEntries(s.providers.map(p => [p.provider, p]));
   $('#tiles').innerHTML = ['gemini', 'alibaba'].map(p => {
     const d = byP[p];
@@ -165,7 +165,7 @@ async function load() {
     <th>Gọi lỗi</th><th>Lỗi/bài</th><th>Lỗi bị bỏ chọn</th><th>Đáp án bị sửa</th><th>Nhận xét bị sửa</th></tr></thead><tbody>` +
     (ms.length ? ms.map(m => `<tr><td>${esc(m.model)}</td><td class="l"><i class="sw" style="background:${COLOR(m.provider)}"></i> ${P[m.provider] || m.provider}</td>
       <td class="l">${KIND(m.kind)}</td><td>${m.count}</td><td>${num(m.avg_latency_s, 1)} s</td><td>${num(m.avg_input)}</td><td>${num(m.avg_output)}</td><td>${num(m.avg_thinking)}</td>
-      <td>${m.has_price ? usd(m.cost_per_item) : 'chưa có giá'}</td><td>${usd(m.monthly_estimate)}</td><td>${usd(m.actual_cost_total)}</td>
+      <td>${m.has_price ? usd(m.cost_per_item) : 'chưa có giá'}</td><td>${usd(m.monthly_estimate)}</td><td>${usd(m.actual_cost_total)}${m.paid_count ? ` (${m.paid_count} bài trả phí)` : ''}</td>
       <td>${m.fail_rate == null ? '—' : `${pct(m.fail_rate)} (${m.calls_fail}/${m.calls_ok + m.calls_fail})`}</td>
       <td>${m.avg_corrections == null ? '—' : num(m.avg_corrections, 1)}</td><td>${pct(m.unchecked_rate)}</td><td>${pct(m.answer_changed_rate)}</td><td>${pct(m.message_edited_rate)}</td></tr>`).join('')
       : '<tr><td colspan="16" class="l muted">Chưa có bài nào được chấm trong khoảng này.</td></tr>') +
