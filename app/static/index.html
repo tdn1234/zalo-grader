@@ -1022,7 +1022,7 @@ function renderGrammar(card, d) {
     const row = document.createElement('div');
     row.className = 'corr';
     row.innerHTML = `<input type="checkbox" ${c.on ? 'checked' : ''}>
-      <div><span class="wrong">${esc(c.wrong)}</span> → <input type="text" value="${esc(c.correct)}"></div>
+      <div>${c.type === 'match' ? '<b>Nối:</b> ' : ''}<span class="wrong">${esc(c.wrong)}</span> → <input type="text" value="${esc(c.correct)}"></div>
       <div class="reason">${esc(c.reason)}</div>`;
     $('input[type=checkbox]', row).onchange = e => { state[i].on = e.target.checked; draw(); saveAll(); };
     $('input[type=text]', row).oninput = e => { state[i].correct = e.target.value; draw(); saveAll(); };
@@ -1047,14 +1047,21 @@ function renderGrammar(card, d) {
     // 1. bố cục khung lỗi + chữ đáp án (chưa vẽ). Chữ đáp án thử bên phải, trái, trên, dưới khung;
     //    chỗ nào cũng đè khung lỗi/chữ đáp án khác thì đặt ở chỗ trống gần nhất và vẽ mũi tên đỏ chỉ vào khung lỗi.
     ctx.textBaseline = 'middle';
-    const items = on.map(c => {
-      const [y0, x0, y1, x1] = c.box_2d;
-      const x = x0 / 1000 * W, y = y0 / 1000 * H, w = (x1 - x0) / 1000 * W, h = (y1 - y0) / 1000 * H;
+    const toRect = ([y0, x0, y1, x1]) => [x0 / 1000 * W, y0 / 1000 * H, (x1 - x0) / 1000 * W, (y1 - y0) / 1000 * H];
+    const links = [];   // bài nối: đường đỏ nối câu hỏi (box_2d) với câu đúng (target_2d), không khung, không chữ
+    for (const c of on) if (c.type === 'match' && c.target_2d?.length === 4) {
+      const a = toRect(c.box_2d), b = toRect(c.target_2d);
+      const ca = [a[0] + a[2] / 2, a[1] + a[3] / 2], cb = [b[0] + b[2] / 2, b[1] + b[3] / 2];
+      const left = ca[0] <= cb[0] ? [a, b] : [b, a];   // nối mép phải của mục bên trái với mép trái của mục bên phải
+      links.push([[left[0][0] + left[0][2] + pad, left[0][1] + left[0][3] / 2], [left[1][0] - pad, left[1][1] + left[1][3] / 2]]);
+    }
+    const items = on.filter(c => !(c.type === 'match' && c.target_2d?.length === 4)).map(c => {
+      const [x, y, w, h] = toRect(c.box_2d);
       const it = { box: [x - pad, y - pad, w + pad * 2, h + pad * 2], text: (c.correct || '').trim() };
       it.fs = Math.round(Math.min(Math.max(h * 0.95, W / 45), W / 18));
       return it;
     });
-    const boxes = items.map(i => i.box), placed = [];   // placed: chữ đáp án + mũi tên đã đặt
+    const boxes = items.map(i => i.box), placed = links.flatMap(l => lineRects(l, lw * 3));   // placed: chữ đáp án + mũi tên + đường nối đã đặt
     for (const it of items) {
       if (!it.text) continue;
       const fs = it.fs;
@@ -1093,7 +1100,7 @@ function renderGrammar(card, d) {
     let label = null, band = 0;
     if (on.length && name && $('.name-on', body).checked) {
       const fsList = items.map(i => i.fs).sort((a, b) => a - b);
-      let nfs = Math.round(Math.min(fsList[fsList.length >> 1] * 2.5, W / 9));
+      let nfs = Math.round(Math.min((fsList[fsList.length >> 1] || W / 30) * 2.5, W / 9));   // chỉ có đường nối: lấy cỡ chữ mặc định
       const lp0 = () => Math.round(nfs * 0.25), lwN = lw;
       ctx.font = `bold ${nfs}px system-ui,"Segoe UI",sans-serif`;
       let ntw = ctx.measureText(name).width;
@@ -1116,6 +1123,15 @@ function renderGrammar(card, d) {
     ctx.drawImage(img, 0, band);
     ctx.save(); ctx.translate(0, band);
     for (const it of items) if (it.arrow) drawArrow(ctx, it.arrow, lw);
+    for (const [p, q] of links) {   // đường nối đúng của bài nối: viền trắng cho dễ nhìn, chấm tròn hai đầu
+      ctx.lineCap = 'round';
+      for (const [col, w] of [['rgba(255,255,255,.9)', lw * 2.6], [RED, lw * 1.5]]) {
+        ctx.strokeStyle = col; ctx.lineWidth = w;
+        ctx.beginPath(); ctx.moveTo(...p); ctx.lineTo(...q); ctx.stroke();
+      }
+      ctx.fillStyle = RED;
+      for (const pt of [p, q]) { ctx.beginPath(); ctx.arc(...pt, lw * 2.2, 0, Math.PI * 2); ctx.fill(); }
+    }
     ctx.textBaseline = 'middle';
     for (const it of items) {
       ctx.strokeStyle = RED; ctx.lineWidth = lw;
@@ -1129,6 +1145,7 @@ function renderGrammar(card, d) {
     }
     ctx.restore();
     canvas.dataset.layout = JSON.stringify(items.map(i => ({ box: i.box, rect: i.rect || null, arrow: i.arrow || null })));   // dùng cho test
+    canvas.dataset.links = JSON.stringify(links);
     canvas.dataset.nameRect = '';
     if (label) {
       const { x, y, bw, bh, lwN, lp, nfs } = label;

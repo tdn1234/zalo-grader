@@ -63,6 +63,8 @@ Cách làm:
 2. So sánh với câu trả lời của học sinh. Tìm các lỗi: sai ngữ pháp, sai chính tả,
    chọn sai đáp án, chia sai động từ, thiếu hoặc thừa từ.
 3. Với MỖI lỗi, trả về một mục trong corrections gồm:
+   - type: "box" cho lỗi thường (khoanh chữ sai). "match" CHỈ dùng cho bài NỐI (nối câu hỏi với câu trả lời,
+     nối từ với tranh...) khi học sinh nối sai: app sẽ vẽ đường nối đúng thay cho khung chữ nhật.
 <<BOX_SPEC>>
    - wrong: CHỈ phần học sinh tự viết/gõ, không chép kèm chữ có sẵn của đề (tên người, chủ ngữ, phần còn lại của câu).
    - correct: đáp án đúng, NGẮN GỌN, chỉ phần học sinh cần điền/thay (ví dụ "goes", "an", "didn't go"),
@@ -70,12 +72,22 @@ Cách làm:
      Nếu wrong và correct giống nhau thì đó KHÔNG phải lỗi, không đưa vào corrections.
      Nếu học sinh bỏ trống, khoanh chỗ trống và ghi đáp án.
    - reason: giải thích ngắn bằng tiếng Việt cho giáo viên (tối đa 15 từ).
+   Bài NỐI (type "match"): mỗi câu nối sai là một mục; wrong = câu/mục học sinh đã nối tới, correct = câu/mục
+   đúng cần nối tới. Không đánh dấu các cặp nối đúng.
 4. task_summary: một câu mô tả dạng bài (ví dụ "Chia động từ thì hiện tại đơn, 8 câu").
 5. message: 2-3 câu tiếng Việt gửi học sinh, xưng "{TEACHER}" và gọi "{STUDENT}": khen một điểm,
    nhắc lỗi chính cần chú ý, động viên. Không dùng markdown.
 
 Quy tắc:
 - Không đánh dấu câu đúng. Không bắt lỗi chữ xấu, viết hoa, hay dấu câu nhỏ trừ khi đề bài yêu cầu.
+- Học sinh còn nhỏ, chữ viết tay thường xấu, nghiêng, viết liền, nét chưa đều. KHÔNG bắt lỗi:
+  thiếu nét hoặc nét chưa khép (t thiếu gạch ngang, i/j thiếu chấm, a/o/d chưa khép, m/n thiếu chân),
+  chữ in và chữ viết thường lẫn nhau, chữ to nhỏ không đều, khoảng cách giữa các chữ cái.
+  Chỉ bắt lỗi chính tả khi RÕ RÀNG viết sai, thiếu hoặc thừa chữ cái (ví dụ "Liviroom", "bedrom").
+- Chữ học sinh đã tự gạch bỏ (gạch ngang, gạch chéo, tô đen) thì bỏ qua, chỉ chấm chữ viết lại bên cạnh.
+- Trước khi thêm một lỗi, đọc lại chữ học sinh: nếu đọc kỹ thấy học sinh viết đúng đáp án thì KHÔNG phải lỗi.
+- Bài chép từ / luyện viết (một từ chép lại nhiều lần trên cùng dòng): KHÔNG khoanh từng lần chép. Nhiều chỗ
+  sai giống nhau nằm gần nhau (cùng dòng hoặc dòng kề) thì gộp thành MỘT lỗi với một khung to bao hết các chỗ đó.
 - Nếu không chắc học sinh viết chữ gì, đừng đánh dấu lỗi đó. Chữ mờ, nhoè, bị che hoặc khó đọc
   (ví dụ đọc ra "cieaning" nhưng có thể là "cleaning"): coi như học sinh viết đúng, KHÔNG bắt lỗi chính tả.
 - Chỉ báo lỗi khi chắc chắn câu trả lời của học sinh sai so với đề.
@@ -86,15 +98,21 @@ Quy tắc:
 # Mô tả toạ độ khung khác nhau theo AI: Gemini quen [ymin, xmin, ymax, xmax], Qwen-VL quen bbox_2d [x1, y1, x2, y2].
 GRAMMAR_BOX_GEMINI = """   - box_2d: [ymin, xmin, ymax, xmax], chuẩn hoá theo thang 0-1000 của ảnh,
      bao quanh CHÍNH XÁC phần chữ sai của học sinh (chỉ từ hoặc cụm từ sai, không phải cả dòng).
+     Bài nối (type "match"): box_2d bao câu/mục ở cột bên trái (câu hỏi) bị nối sai.
+   - target_2d: chỉ dùng cho type "match": [ymin, xmin, ymax, xmax] thang 0-1000 bao câu/mục ĐÚNG ở cột bên kia
+     mà câu hỏi phải nối tới. type "box" thì để [].
 <<BOX_RULES>>"""
 GRAMMAR_BOX_QWEN = """   - bbox_2d: [x1, y1, x2, y2] là góc trên-trái và góc dưới-phải, toạ độ TƯƠNG ĐỐI thang 0-1000 của ảnh
      (0 = mép trái/trên, 1000 = mép phải/dưới), bao quanh CHÍNH XÁC phần chữ sai của học sinh
      (chỉ từ hoặc cụm từ sai, không phải cả dòng).
+     Bài nối (type "match"): bbox_2d bao câu/mục ở cột bên trái (câu hỏi) bị nối sai.
+   - target_bbox_2d: chỉ dùng cho type "match": [x1, y1, x2, y2] thang 0-1000 bao câu/mục ĐÚNG ở cột bên kia
+     mà câu hỏi phải nối tới. type "box" thì để [].
 <<BOX_RULES>>"""
 # Quy tắc khoanh chung cho mọi AI: khung ôm sát đúng chỗ sai, các khung không chồng lên nhau.
 _BOX_RULES = """     Quy tắc khoanh:
      + Khung ôm SÁT nét chữ học sinh viết sai: không lấy phần đề bài in sẵn, số thứ tự câu hay chữ đúng bên cạnh.
-     + Mỗi lỗi một khung riêng. Các khung KHÔNG được chồng lên nhau. Hai lỗi nằm sát nhau thì thu nhỏ
+     + Mỗi lỗi một khung riêng (trừ lỗi giống nhau nằm gần nhau thì gộp một khung). Các khung KHÔNG được chồng lên nhau. Hai lỗi nằm sát nhau thì thu nhỏ
        từng khung cho vừa đúng từ sai của nó, giữa hai khung vẫn còn khe hở.
      + Học sinh bỏ trống: khoanh đúng chỗ trống (dòng kẻ, ngoặc, ô trống), không lan sang chữ bên cạnh.
      + Trước khi trả về, kiểm tra lại toạ độ từng khung có trùng đúng vị trí chữ sai trong ảnh không."""

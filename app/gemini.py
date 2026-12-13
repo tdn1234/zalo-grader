@@ -19,8 +19,8 @@ from . import db
 
 log = logging.getLogger("gemini")
 
-DEFAULT_MODELS = ("gemini-3.8-flash,gemini-3.7-flash,gemini-3.6-flash,gemini-3.5-flash,"
-                  "gemini-2.5-flash,gemini-3.5-flash-lite,gemini-2.5-flash-lite")
+DEFAULT_MODELS = "gemini-3.8-flash,gemini-3.7-flash,gemini-3.6-flash,gemini-3.5-flash"
+# không dùng bản lite (chấm ảnh kém); 2.5-flash: Google báo 404 "no longer available to new users" (13/12/2026)
 LEGACY_DEFAULT = "gemini-flash-latest"  # alias trỏ vào một model đã có trong danh sách -> dùng chung hạn mức
 
 

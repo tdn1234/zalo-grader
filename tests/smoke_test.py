@@ -78,8 +78,44 @@ def test_grammar_no_errors():
 
     from app.grammar import Correction, GrammarResult, _clean
     r = _clean(GrammarResult(task_summary="x", message="Khen", corrections=[
-        Correction(box_2d=[0, 0, 0, 0], wrong="a", correct="b", reason="")]))   # khung lỗi không hợp lệ bị bỏ -> coi như không lỗi
+        Correction(type="box", target_2d=[], box_2d=[0, 0, 0, 0], wrong="a", correct="b", reason="")]))   # khung lỗi không hợp lệ bị bỏ -> coi như không lỗi
     assert r.corrections == [] and r.message == "" and r.task_summary == ""
+
+
+def test_grammar_clean_merge_and_match():
+    from app.grammar import Correction, GrammarResult, QwenCorrection, QwenGrammarResult, _clean, from_qwen
+    C = lambda box, wrong, correct, **kw: Correction(**{"type": "box", "target_2d": [], **kw}, box_2d=box, wrong=wrong,
+                                                     correct=correct, reason="")
+    r = _clean(GrammarResult(task_summary="x", message="m", corrections=[
+        C([100, 100, 140, 190], "Rgu", "Rug"), C([100, 220, 140, 310], "Rgu", "Rug"),   # cùng dòng, sát nhau -> gộp
+        C([100, 800, 140, 890], "Rug", "rug."),                                          # giống đáp án -> bỏ
+        C([500, 100, 540, 190], "Rgu", "Rug"),                                           # cùng lỗi nhưng xa -> giữ riêng
+        C([100, 340, 140, 430], "go", "goes"),                                           # khác đáp án -> giữ riêng
+        C([600, 80, 640, 380], "a", "b", type="match", target_2d=[700, 600, 740, 920]),
+        C([800, 80, 840, 380], "a", "b", type="match", target_2d=[]),                     # thiếu câu đúng -> khung thường
+    ]), (1000, 1000))
+    boxes = [(c.type, c.box_2d, c.correct) for c in r.corrections]
+    assert boxes[0] == ("box", [100, 100, 140, 310], "Rug") and r.corrections[0].wrong == "Rgu", boxes
+    assert ("box", [500, 100, 540, 190], "Rug") in boxes and ("box", [100, 340, 140, 430], "goes") in boxes
+    assert not any(b[2] == "rug." for b in boxes)
+    m = [c for c in r.corrections if c.type == "match"]
+    assert len(m) == 1 and m[0].target_2d == [700, 600, 740, 920]
+    assert any(c.box_2d == [800, 80, 840, 380] and c.type == "box" for c in r.corrections)
+    assert len(r.corrections) == 5
+
+    q = from_qwen(QwenGrammarResult(task_summary="", message="", corrections=[
+        QwenCorrection(type="match", bbox_2d=[80, 600, 380, 640], target_bbox_2d=[600, 700, 920, 740], wrong="a",
+                       correct="b", reason=""),
+        QwenCorrection(bbox_2d=[10, 20, 30, 40], wrong="x", correct="y", reason="")]), 1000, 1000)
+    assert q.corrections[0].type == "match" and q.corrections[0].target_2d == [700, 600, 740, 920]
+    assert q.corrections[1].type == "box" and q.corrections[1].target_2d == []
+
+    # MOCK ảnh vàng: 3 lỗi giống nhau gộp 1, lỗi "garden -> Garden." bị bỏ, 1 lỗi nối
+    buf = io.BytesIO()
+    Image.new("RGB", (1000, 800), (240, 230, 40)).save(buf, format="JPEG")
+    d = client.post("/api/grammar", files={"file": ("noi-cau.jpg", buf.getvalue(), "image/jpeg")}).json()
+    assert [c["type"] for c in d["corrections"]] == ["box", "match"], d["corrections"]
+    assert d["corrections"][0]["box_2d"] == [100, 100, 140, 430] and d["corrections"][1]["target_2d"]
 
 
 def test_grammar_resizes():
@@ -437,7 +473,8 @@ def test_models_env_and_api():
 
     os.environ.pop("GEMINI_MODELS", None)
     os.environ["GEMINI_MODEL"] = "gemini-flash-latest"            # .env cũ: không được chặn xoay vòng
-    assert gemini._models_from_env()[0] == "gemini-3.8-flash" and len(gemini._models_from_env()) == 7
+    assert gemini._models_from_env()[0] == "gemini-3.8-flash" and len(gemini._models_from_env()) == 4
+    assert not any("lite" in m for m in gemini._models_from_env())   # bản lite đã bỏ khỏi mặc định
     os.environ["GEMINI_MODEL"] = "gemini-3.6-flash"               # đặt riêng: lên đầu, không trùng
     ms = gemini._models_from_env()
     assert ms[0] == "gemini-3.6-flash" and ms.count("gemini-3.6-flash") == 1

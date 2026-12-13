@@ -1,6 +1,8 @@
 """Chấm ngữ pháp qua ảnh: chuẩn hoá ảnh -> Gemini trả về lỗi + toạ độ khung."""
 import base64
 import io
+import re
+from typing import Literal
 
 from PIL import Image, ImageOps
 from pydantic import BaseModel
@@ -18,7 +20,9 @@ MAX_SIDE = 1600  # đủ nét để đọc chữ viết tay, ít token hơn ản
 
 
 class Correction(BaseModel):
-    box_2d: list[int]  # [ymin, xmin, ymax, xmax] thang 0-1000
+    type: Literal["box", "match"]  # box: khoanh chữ sai; match: bài nối, vẽ đường nối box_2d -> target_2d
+    box_2d: list[int]  # [ymin, xmin, ymax, xmax] thang 0-1000 (match: câu bên trái)
+    target_2d: list[int]  # match: câu đúng cần nối tới, cùng dạng box_2d; box: []
     wrong: str
     correct: str
     reason: str
@@ -31,7 +35,9 @@ class GrammarResult(BaseModel):
 
 
 class QwenCorrection(BaseModel):
+    type: Literal["box", "match"] = "box"
     bbox_2d: list[float]  # [x1, y1, x2, y2] thang 0-1000 (Qwen3-VL); model cũ có thể trả pixel
+    target_bbox_2d: list[float] = []  # match: câu đúng cần nối tới
     wrong: str
     correct: str
     reason: str
@@ -45,15 +51,22 @@ class QwenGrammarResult(BaseModel):
 
 def from_qwen(res: QwenGrammarResult, width: int, height: int) -> GrammarResult:
     """Đổi bbox_2d [x1, y1, x2, y2] của Qwen sang box_2d [ymin, xmin, ymax, xmax] thang 0-1000 mà app dùng."""
-    out = []
-    for c in res.corrections:
-        if len(c.bbox_2d) != 4:
-            continue
-        x1, y1, x2, y2 = c.bbox_2d
-        if max(c.bbox_2d) > 1000:  # toạ độ pixel (Qwen2.5-VL) -> quy về 0-1000
+    def conv(b: list[float], pixel: bool) -> list[int]:
+        if len(b) != 4:
+            return []
+        x1, y1, x2, y2 = b
+        if pixel:  # toạ độ pixel (Qwen2.5-VL) -> quy về 0-1000
             x1, x2 = x1 * 1000 / width, x2 * 1000 / width
             y1, y2 = y1 * 1000 / height, y2 * 1000 / height
-        out.append(Correction(box_2d=[round(min(y1, y2)), round(min(x1, x2)), round(max(y1, y2)), round(max(x1, x2))],
+        return [round(min(y1, y2)), round(min(x1, x2)), round(max(y1, y2)), round(max(x1, x2))]
+
+    out = []
+    for c in res.corrections:
+        pixel = max([*c.bbox_2d, *c.target_bbox_2d] or [0]) > 1000
+        box = conv(c.bbox_2d, pixel)
+        if not box:
+            continue
+        out.append(Correction(type=c.type, box_2d=box, target_2d=conv(c.target_bbox_2d, pixel) if c.type == "match" else [],
                               wrong=c.wrong, correct=c.correct, reason=c.reason))
     return GrammarResult(task_summary=res.task_summary, corrections=out, message=res.message)
 
@@ -72,17 +85,72 @@ def prepare_image(data: bytes) -> bytes:
     return buf.getvalue()
 
 
-def _clean(result: GrammarResult) -> GrammarResult:
-    """Bỏ khung lỗi có toạ độ không hợp lệ, kẹp về 0-1000."""
+def _box(b: list) -> list[int] | None:
+    """Kẹp khung về 0-1000; None nếu không hợp lệ."""
+    if len(b) != 4:
+        return None
+    y0, x0, y1, x1 = (max(0, min(1000, int(v))) for v in b)
+    return [y0, x0, y1, x1] if y1 > y0 and x1 > x0 else None
+
+
+def _norm(s: str) -> str:
+    """So sánh chữ học sinh với đáp án: bỏ hoa thường, khoảng trắng, dấu câu."""
+    return re.sub(r"[\W_]+", "", (s or "").lower())
+
+
+def _merge_near(items: list[Correction], width: int, height: int) -> list[Correction]:
+    """Gộp các lỗi giống nhau (cùng đáp án) nằm gần nhau, vd bài chép từ lặp lại trên một dòng,
+    thành một khung to bao hết, chỉ ghi đáp án một lần."""
+    sx, sy = width / 1000, height / 1000
+
+    def near(a: list[int], b: list[int]) -> bool:
+        h = max(a[2] - a[0], b[2] - b[0]) * sy  # chiều cao chữ (pixel)
+        gap_y = max(0, max(a[0], b[0]) - min(a[2], b[2])) * sy
+        gap_x = max(0, max(a[1], b[1]) - min(a[3], b[3])) * sx
+        return gap_y <= h * 0.8 and gap_x <= h * 2.5  # cùng dòng hoặc dòng kề, cách nhau không quá ~2,5 lần cỡ chữ
+
+    groups: list[list[Correction]] = []
+    for c in items:
+        key = _norm(c.correct)
+        hit = [g for g in groups if g[0].type == "box" == c.type and key and _norm(g[0].correct) == key
+               and any(near(c.box_2d, o.box_2d) for o in g)]
+        if not hit:
+            groups.append([c])
+            continue
+        first = hit[0]
+        for g in hit[1:]:  # c nối nhiều nhóm lại với nhau
+            first.extend(g)
+            groups.remove(g)
+        first.append(c)
+    out = []
+    for g in groups:
+        c = g[0]
+        if len(g) > 1:
+            c.box_2d = [min(o.box_2d[0] for o in g), min(o.box_2d[1] for o in g),
+                        max(o.box_2d[2] for o in g), max(o.box_2d[3] for o in g)]
+            wrongs = list(dict.fromkeys(o.wrong for o in g))
+            c.wrong = " / ".join(wrongs[:3]) + (" ..." if len(wrongs) > 3 else "")
+        out.append(c)
+    return out
+
+
+def _clean(result: GrammarResult, size: tuple[int, int] = (1000, 1000)) -> GrammarResult:
+    """Bỏ khung lỗi không hợp lệ (kẹp về 0-1000), bỏ "lỗi" mà đáp án giống chữ học sinh,
+    gộp lỗi giống nhau nằm gần nhau. size = (rộng, cao) ảnh để đo khoảng cách."""
     ok = []
     for c in result.corrections:
-        if len(c.box_2d) != 4:
+        box = _box(c.box_2d)
+        if not box:
             continue
-        y0, x0, y1, x1 = (max(0, min(1000, int(v))) for v in c.box_2d)
-        if y1 <= y0 or x1 <= x0:
-            continue
-        c.box_2d = [y0, x0, y1, x1]
+        c.box_2d = box
+        target = _box(c.target_2d or []) if c.type == "match" else None
+        if c.type == "match" and not target:
+            c.type = "box"  # bài nối mà thiếu toạ độ câu đúng: khoanh như lỗi thường
+        c.target_2d = target or []
+        if _norm(c.wrong) and _norm(c.wrong) == _norm(c.correct):
+            continue  # model "sửa" một từ đã đúng (vd garden -> garden)
         ok.append(c)
+    ok = _merge_near(ok, *size)
     result.corrections = ok
     if not ok:  # bài không có lỗi: không cần tóm tắt hay nhận xét (giao diện chỉ hiện ảnh + "Không có lỗi")
         result.task_summary = result.message = ""
@@ -100,7 +168,7 @@ def grade(data: bytes, answer: str = "", provider: str = "gemini") -> tuple[byte
         parts.append(qwen.text_part("Hãy chấm bài làm trong ảnh này."))
         res, usage = qwen.generate_json("grammar", parts, QwenGrammarResult, prompts.GRAMMAR_SYSTEM_QWEN)
         w, h = Image.open(io.BytesIO(image)).size
-        return image, _clean(from_qwen(res, w, h)), usage
+        return image, _clean(from_qwen(res, w, h), (w, h)), usage
 
     if gemini.MOCK:
         return image, _clean(_mock(image)), gemini.mock_usage({"IMAGE": 1100, "TEXT": 700})
@@ -112,7 +180,7 @@ def grade(data: bytes, answer: str = "", provider: str = "gemini") -> tuple[byte
         parts.append(prompts.GRAMMAR_ANSWER.format(answer=answer.strip()))
     parts.append("Hãy chấm bài làm trong ảnh này.")
     result, usage = gemini.generate_json(parts, GrammarResult, prompts.GRAMMAR_SYSTEM)
-    return image, _clean(result), usage
+    return image, _clean(result, Image.open(io.BytesIO(image)).size), usage
 
 
 def to_data_url(jpeg: bytes) -> str:
@@ -125,21 +193,33 @@ def _mock(image: bytes = b"") -> GrammarResult:
         r, g, b = Image.open(io.BytesIO(image)).convert("RGB").resize((1, 1)).getpixel((0, 0))
         if g > 180 and r < 90 and b < 90:
             return GrammarResult(task_summary="Bài giả lập không có lỗi", corrections=[], message="Con làm đúng hết.")
+        # MOCK: ảnh gần như toàn vàng -> bài nối (1 lỗi nối sai), 3 lỗi giống nhau sát nhau trên một dòng (gộp làm 1),
+        # 1 "lỗi" đáp án giống chữ học sinh (bị bỏ)
+        if r > 200 and g > 200 and b < 100:
+            same = lambda x: Correction(type="box", target_2d=[], box_2d=[100, x, 140, x + 90], wrong="Rgu", correct="Rug",
+                                        reason="Sai chính tả")
+            return GrammarResult(task_summary="Bài giả lập nối câu", message="Con xem lại phần nối câu nhé.", corrections=[
+                same(100), same(220), same(340),
+                Correction(type="box", target_2d=[], box_2d=[300, 100, 340, 220], wrong="garden", correct="Garden.",
+                           reason="Không phải lỗi"),
+                Correction(type="match", box_2d=[600, 80, 640, 380], target_2d=[700, 600, 740, 920],
+                           wrong="It's on the mat.", correct="It's on the chair.", reason="Nối sai câu trả lời"),
+            ])
         # MOCK: ảnh gần như toàn xanh dương nhạt -> 5 lỗi sát nhau hình chữ thập (test mũi tên chỉ lỗi)
         if b > 200 and r < 130 and g < 170 and b - r > 80:
             box = lambda y, x: [y, x, y + 40, x + 80]
             return GrammarResult(task_summary="Bài giả lập lỗi sát nhau", message="Con chú ý chia động từ nhé.", corrections=[
-                Correction(box_2d=box(400, 460), wrong="go", correct="goes", reason="Ngôi thứ 3 số ít"),
-                Correction(box_2d=box(340, 460), wrong="play", correct="plays", reason="Ngôi thứ 3 số ít"),
-                Correction(box_2d=box(460, 460), wrong="have", correct="has", reason="Ngôi thứ 3 số ít"),
-                Correction(box_2d=box(400, 350), wrong="do", correct="does", reason="Ngôi thứ 3 số ít"),
-                Correction(box_2d=box(400, 570), wrong="watch", correct="watches", reason="Ngôi thứ 3 số ít"),
+                Correction(type="box", target_2d=[], box_2d=box(400, 460), wrong="go", correct="goes", reason="Ngôi thứ 3 số ít"),
+                Correction(type="box", target_2d=[], box_2d=box(340, 460), wrong="play", correct="plays", reason="Ngôi thứ 3 số ít"),
+                Correction(type="box", target_2d=[], box_2d=box(460, 460), wrong="have", correct="has", reason="Ngôi thứ 3 số ít"),
+                Correction(type="box", target_2d=[], box_2d=box(400, 350), wrong="do", correct="does", reason="Ngôi thứ 3 số ít"),
+                Correction(type="box", target_2d=[], box_2d=box(400, 570), wrong="watch", correct="watches", reason="Ngôi thứ 3 số ít"),
             ])
     return GrammarResult(
         task_summary="Chia động từ thì hiện tại đơn (bản giả lập)",
         corrections=[
-            Correction(box_2d=[200, 300, 260, 420], wrong="go", correct="goes", reason="Ngôi thứ 3 số ít thêm -es"),
-            Correction(box_2d=[480, 150, 540, 230], wrong="a", correct="an", reason="Trước nguyên âm dùng an"),
+            Correction(type="box", target_2d=[], box_2d=[200, 300, 260, 420], wrong="go", correct="goes", reason="Ngôi thứ 3 số ít thêm -es"),
+            Correction(type="box", target_2d=[], box_2d=[480, 150, 540, 230], wrong="a", correct="an", reason="Trước nguyên âm dùng an"),
         ],
         message="Con làm bài rất cẩn thận! Con nhớ với he/she/it thì động từ thêm s/es nhé. Cố lên con!",
     )
