@@ -125,6 +125,16 @@ def _mock(image: bytes = b"") -> GrammarResult:
         r, g, b = Image.open(io.BytesIO(image)).convert("RGB").resize((1, 1)).getpixel((0, 0))
         if g > 180 and r < 90 and b < 90:
             return GrammarResult(task_summary="Bài giả lập không có lỗi", corrections=[], message="Con làm đúng hết.")
+        # MOCK: ảnh gần như toàn xanh dương nhạt -> 5 lỗi sát nhau hình chữ thập (test mũi tên chỉ lỗi)
+        if b > 200 and r < 130 and g < 170 and b - r > 80:
+            box = lambda y, x: [y, x, y + 40, x + 80]
+            return GrammarResult(task_summary="Bài giả lập lỗi sát nhau", message="Con chú ý chia động từ nhé.", corrections=[
+                Correction(box_2d=box(400, 460), wrong="go", correct="goes", reason="Ngôi thứ 3 số ít"),
+                Correction(box_2d=box(340, 460), wrong="play", correct="plays", reason="Ngôi thứ 3 số ít"),
+                Correction(box_2d=box(460, 460), wrong="have", correct="has", reason="Ngôi thứ 3 số ít"),
+                Correction(box_2d=box(400, 350), wrong="do", correct="does", reason="Ngôi thứ 3 số ít"),
+                Correction(box_2d=box(400, 570), wrong="watch", correct="watches", reason="Ngôi thứ 3 số ít"),
+            ])
     return GrammarResult(
         task_summary="Chia động từ thì hiện tại đơn (bản giả lập)",
         corrections=[

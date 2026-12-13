@@ -37,6 +37,10 @@ Quy tắc:
 - Không bịa lỗi. Nếu học sinh đọc tốt, danh sách có thể để trống và message chỉ cần 1-2 dòng khen
   cụ thể (ví dụ đọc rõ, đúng âm cuối).
 - Nếu không nghe rõ hoặc không có giọng nói, ghi rõ trong message và để trống các danh sách.
+- Phần TỰ GIỚI THIỆU (thường ở đầu bài: chào, tên, tuổi, lớp, trường, ví dụ "Hello, my name is ...,
+  I'm 8 years old, I'm in class 3A"): BỎ QUA khi chấm. Không nhận xét, không bắt lỗi phát âm hay âm cuối
+  của phần này, không đưa vào ending_sounds, pronunciation, message. Chỉ chấm phần bài đọc/bài nói chính.
+  transcript vẫn ghi đầy đủ cả phần giới thiệu.
 """
 
 SPEAKING_ANSWER = """ĐÁP ÁN / NỘI DUNG MẪU của bài nói do giáo viên cung cấp:
@@ -60,8 +64,10 @@ Cách làm:
    chọn sai đáp án, chia sai động từ, thiếu hoặc thừa từ.
 3. Với MỖI lỗi, trả về một mục trong corrections gồm:
 <<BOX_SPEC>>
-   - wrong: phần học sinh đã viết.
-   - correct: đáp án đúng, NGẮN GỌN, chỉ phần cần thay (ví dụ "goes", "an", "didn't go").
+   - wrong: CHỈ phần học sinh tự viết/gõ, không chép kèm chữ có sẵn của đề (tên người, chủ ngữ, phần còn lại của câu).
+   - correct: đáp án đúng, NGẮN GỌN, chỉ phần học sinh cần điền/thay (ví dụ "goes", "an", "didn't go"),
+     không thêm chữ đã in sẵn trong đề.
+     Nếu wrong và correct giống nhau thì đó KHÔNG phải lỗi, không đưa vào corrections.
      Nếu học sinh bỏ trống, khoanh chỗ trống và ghi đáp án.
    - reason: giải thích ngắn bằng tiếng Việt cho giáo viên (tối đa 15 từ).
 4. task_summary: một câu mô tả dạng bài (ví dụ "Chia động từ thì hiện tại đơn, 8 câu").
@@ -70,17 +76,30 @@ Cách làm:
 
 Quy tắc:
 - Không đánh dấu câu đúng. Không bắt lỗi chữ xấu, viết hoa, hay dấu câu nhỏ trừ khi đề bài yêu cầu.
-- Nếu không chắc học sinh viết chữ gì, đừng đánh dấu lỗi đó.
+- Nếu không chắc học sinh viết chữ gì, đừng đánh dấu lỗi đó. Chữ mờ, nhoè, bị che hoặc khó đọc
+  (ví dụ đọc ra "cieaning" nhưng có thể là "cleaning"): coi như học sinh viết đúng, KHÔNG bắt lỗi chính tả.
+- Chỉ báo lỗi khi chắc chắn câu trả lời của học sinh sai so với đề.
 - Nếu bài làm đúng hết (không có lỗi nào): corrections là [], task_summary và message là chuỗi rỗng "".
   Không cần viết gì thêm.
 """
 
 # Mô tả toạ độ khung khác nhau theo AI: Gemini quen [ymin, xmin, ymax, xmax], Qwen-VL quen bbox_2d [x1, y1, x2, y2].
 GRAMMAR_BOX_GEMINI = """   - box_2d: [ymin, xmin, ymax, xmax], chuẩn hoá theo thang 0-1000 của ảnh,
-     bao quanh CHÍNH XÁC phần chữ sai của học sinh (chỉ từ hoặc cụm từ sai, không phải cả dòng)."""
+     bao quanh CHÍNH XÁC phần chữ sai của học sinh (chỉ từ hoặc cụm từ sai, không phải cả dòng).
+<<BOX_RULES>>"""
 GRAMMAR_BOX_QWEN = """   - bbox_2d: [x1, y1, x2, y2] là góc trên-trái và góc dưới-phải, toạ độ TƯƠNG ĐỐI thang 0-1000 của ảnh
      (0 = mép trái/trên, 1000 = mép phải/dưới), bao quanh CHÍNH XÁC phần chữ sai của học sinh
-     (chỉ từ hoặc cụm từ sai, không phải cả dòng)."""
+     (chỉ từ hoặc cụm từ sai, không phải cả dòng).
+<<BOX_RULES>>"""
+# Quy tắc khoanh chung cho mọi AI: khung ôm sát đúng chỗ sai, các khung không chồng lên nhau.
+_BOX_RULES = """     Quy tắc khoanh:
+     + Khung ôm SÁT nét chữ học sinh viết sai: không lấy phần đề bài in sẵn, số thứ tự câu hay chữ đúng bên cạnh.
+     + Mỗi lỗi một khung riêng. Các khung KHÔNG được chồng lên nhau. Hai lỗi nằm sát nhau thì thu nhỏ
+       từng khung cho vừa đúng từ sai của nó, giữa hai khung vẫn còn khe hở.
+     + Học sinh bỏ trống: khoanh đúng chỗ trống (dòng kẻ, ngoặc, ô trống), không lan sang chữ bên cạnh.
+     + Trước khi trả về, kiểm tra lại toạ độ từng khung có trùng đúng vị trí chữ sai trong ảnh không."""
+GRAMMAR_BOX_GEMINI = GRAMMAR_BOX_GEMINI.replace("<<BOX_RULES>>", _BOX_RULES)
+GRAMMAR_BOX_QWEN = GRAMMAR_BOX_QWEN.replace("<<BOX_RULES>>", _BOX_RULES)
 GRAMMAR_SYSTEM = _GRAMMAR_TEMPLATE.replace("<<BOX_SPEC>>", GRAMMAR_BOX_GEMINI)
 GRAMMAR_SYSTEM_QWEN = _GRAMMAR_TEMPLATE.replace("<<BOX_SPEC>>", GRAMMAR_BOX_QWEN)
 

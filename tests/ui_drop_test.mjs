@@ -163,6 +163,39 @@ await page.$eval('#cards .card .corr-list', l => l.querySelectorAll('input[type=
 check('bỏ chọn hết lỗi thì không ghi tên', await page.$eval('#cards canvas', c => c.dataset.nameRect) === '');
 await page.screenshot({ path: path.join(process.env.SHOT_DIR || tmp, 'name-full.png') });
 
+// ---- tên to ≈2,5 lần chữ đáp án, gần tâm ảnh; lỗi sát nhau thì chữ đáp án ra chỗ trống + mũi tên ----
+check('tên học sinh to gấp ≈2 lần trở lên so với chữ đáp án', placed.r.fs >= 2 * Math.min(...placed.r.answerFs), JSON.stringify(placed.r));
+check('tên học sinh nằm gần giữa ảnh theo chiều ngang', Math.abs(placed.r.x + placed.r.w / 2 - 500 * placed.scale) < 250 * placed.scale, JSON.stringify(placed.r));
+const crowdedImg = Buffer.from(await page.evaluate(() => {
+  const c = document.createElement('canvas'); c.width = 1200; c.height = 900;
+  const x = c.getContext('2d'); x.fillStyle = 'rgb(120,160,235)'; x.fillRect(0, 0, 1200, 900);
+  return c.toDataURL('image/png').split(',')[1];
+}), 'base64');
+await page.click('#clear');
+await page.fill('#stuInp', 'Bin');
+await page.setInputFiles('#picker', { name: 'sat-nhau.png', mimeType: 'image/png', buffer: crowdedImg });
+await page.click('#startBtn');
+await page.waitForFunction(() => document.querySelector('#cards canvas')?.dataset.nameRect, null, { timeout: 15000 });
+const crowd = await page.$eval('#cards canvas', c => {
+  const hit = (a, b) => a[0] < b[0] + b[2] && b[0] < a[0] + a[2] && a[1] < b[1] + b[3] && b[1] < a[1] + a[3];
+  const L = JSON.parse(c.dataset.layout), n = JSON.parse(c.dataset.nameRect), nr = [n.x, n.y - n.band, n.w, n.h];
+  const rects = L.map(i => i.rect).filter(Boolean), boxes = L.map(i => i.box);
+  return {
+    n: L.length, arrows: L.filter(i => i.arrow).length,
+    textOnBox: rects.filter(r => boxes.some(b => hit(r, b))).length,
+    textOnText: rects.filter((r, i) => rects.some((o, j) => i !== j && hit(r, o))).length,
+    nameOn: [...rects, ...boxes].filter(r => hit(r, nr)).length,
+    arrowCross: L.filter(i => i.arrow).filter(i => boxes.some(b => b !== i.box && [0.25, 0.5, 0.75].some(t => {
+      const p = [i.arrow[0][0] + (i.arrow[1][0] - i.arrow[0][0]) * t, i.arrow[0][1] + (i.arrow[1][1] - i.arrow[0][1]) * t];
+      return p[0] > b[0] && p[0] < b[0] + b[2] && p[1] > b[1] && p[1] < b[1] + b[3]; }))).length,
+  };
+});
+check('lỗi sát nhau: có mũi tên chỉ từ đáp án sang lỗi', crowd.n === 5 && crowd.arrows >= 1, JSON.stringify(crowd));
+check('lỗi sát nhau: chữ đáp án không đè khung lỗi hay chữ đáp án khác', crowd.textOnBox === 0 && crowd.textOnText === 0, JSON.stringify(crowd));
+check('mũi tên không cắt ngang khung lỗi khác', crowd.arrowCross === 0, JSON.stringify(crowd));
+check('tên học sinh không đè khung lỗi, chữ đáp án', crowd.nameOn === 0, JSON.stringify(crowd));
+await page.screenshot({ path: path.join(process.env.SHOT_DIR || tmp, 'crowded.png') });
+
 // ---- quản lý lớp + học sinh + gợi ý tên ----
 await page.click('#clear');
 await page.click('#clsMgrToggle');
