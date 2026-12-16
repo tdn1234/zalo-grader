@@ -57,8 +57,19 @@ check('lớp phủ hiện khi đang kéo, ẩn sau khi thả', shown && !(await 
 
 await page.waitForTimeout(500);
 check('thả file chưa gửi chấm ngay (chờ bấm nút)', gradeRequests === 0 && /\(\d+ bài\)/.test(await page.textContent('#startBtn')), `${gradeRequests} request`);
+// tên học sinh bắt buộc: chưa chọn thì không chấm, "Không tên" nằm đầu danh sách gợi ý
+await page.click('#startBtn');
+await page.waitForTimeout(300);
+check('chưa chọn học sinh: không gửi chấm, báo và đưa con trỏ về ô tên', gradeRequests === 0 && /Chưa chọn học sinh/.test(await page.textContent('#toast'))
+  && await page.evaluate(() => document.activeElement.id === 'stuInp' && document.activeElement.classList.contains('need')));
+check('"Không tên" nằm đầu danh sách gợi ý', /^Không tên/.test(await page.$eval('#acBox:not([hidden]) div', d => d.textContent)));
+await page.click('#acBox div.none');
+check('chọn "Không tên" áp dụng cho mọi card, bỏ viền đỏ', (await page.$$eval('#cards .card .student', s => s.map(x => x.value))).every(v => v === 'Không tên')
+  && !(await page.$('input.need')));
 await page.click('#startBtn');
 await page.waitForFunction(() => document.querySelector('#cards .card .msg'), null, { timeout: 15000 });
+await page.waitForFunction(() => document.querySelector('#cards canvas')?.dataset.layout, null, { timeout: 15000 });
+check('"Không tên": ảnh không ghi tên, ẩn ô tick ghi tên', await page.$eval('#cards .card:has(canvas)', c => c.querySelector('canvas').dataset.nameRect === '' && c.querySelector('.name-opt').hidden));
 check('bấm "Bắt đầu chấm" thì mới gửi chấm', gradeRequests > 0 && await page.$eval('#startBtn', b => b.disabled));
 await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
 n = await cards();
@@ -311,6 +322,59 @@ const clean = await page.$eval('#cards .card', c => ({ msg: !!c.querySelector('.
   canvas: c.querySelector('canvas').width, text: c.querySelector('.no-err').textContent }));
 check('ảnh không có lỗi: chỉ hiện ảnh + "Không có lỗi", vẫn có Copy/Tải ảnh, không có nhận xét',
   !clean.msg && clean.corr === 0 && clean.copy && clean.name && clean.canvas > 0 && /Không có lỗi/.test(clean.text), JSON.stringify(clean));
+
+// ---- lưu kết quả vào đáp án của lớp ----
+await page.evaluate(async () => {
+  const j = (m, b) => ({ method: m, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) });
+  await fetch('/api/classes', j('POST', { name: 'Lop DA' }));
+  await fetch('/api/classes/Lop%20DA', j('PUT', { grammar_answer: '1. cũ' }));
+  await loadClasses();
+});
+await page.click('#clear');
+await page.selectOption('#clsSel', '');
+await page.fill('#stuInp', 'Không tên');
+await page.setInputFiles('#picker', { name: 'dap-an.png', mimeType: 'image/png', buffer: await makeImage(false) });
+await page.click('#startBtn');
+await page.waitForFunction(() => document.querySelector('#cards .card .save-ans'), null, { timeout: 15000 });
+check('chưa chọn lớp: nút lưu đáp án bị mờ', await page.$eval('#cards .save-ans', b => b.disabled));
+page.once('dialog', d => d.accept());
+await page.selectOption('#clsSel', 'Lop DA');
+await page.waitForFunction(() => document.querySelector('#cards .card .save-ans:not([disabled])'), null, { timeout: 15000 });
+check('nút ghi rõ tên lớp', /Lưu vào đáp án lớp Lop DA/.test(await page.textContent('#cards .save-ans')));
+await page.fill('#cards .corr input[type=text]', 'cô sửa');
+await page.click('#cards .save-ans');
+await page.waitForSelector('#cards .ans-box:not([hidden])');
+const preview = await page.inputValue('#cards .ans-text');
+check('xem trước đáp án đầy đủ, có bản sửa của giáo viên và cảnh báo câu không đọc được', /^### /.test(preview) && /1\. cô sửa/.test(preview)
+  && /reads/.test(preview) && /Bài 2 câu 3/.test(await page.textContent('#cards .skipped')), preview);
+check('xem trước thì chưa lưu', await page.inputValue('#ansGrammar') === '1. cũ');
+await page.screenshot({ path: path.join(process.env.SHOT_DIR || tmp, 'save-answer.png'), fullPage: true });
+await page.fill('#cards .ans-text', preview + '\n9. thêm tay');
+await page.click('#cards .ans-save');
+await page.waitForFunction(() => document.querySelector('#cards .ans-box').hidden);
+check('lưu: thêm vào cuối đáp án cũ của lớp', await page.inputValue('#ansGrammar') === '1. cũ\n\n' + preview + '\n9. thêm tay', await page.inputValue('#ansGrammar'));
+await page.click('#cards .save-ans');
+await page.waitForSelector('#cards .ans-box:not([hidden])');
+check('lưu lần nữa: cảnh báo trùng tên bài', /trùng/.test(await page.textContent('#cards .dup')));
+
+// ---- trang thống kê: theo lớp, học sinh, tháng, VND + USD ----
+await page.request.put(BASE + '/api/prices/mock', { data: { provider: 'gemini', input_per_m: 1.5, output_per_m: 9 } });
+const sp = await ctx.newPage();
+sp.on('pageerror', e => errors.push('thong-ke: ' + e.message));
+await sp.goto(BASE + '/thong-ke.html');
+await sp.waitForSelector('#classes tr.cls');
+check('thống kê: tiền hiện cả VND và USD', /đ.*USD/s.test(await sp.textContent('#classes tr.total')));
+await sp.click('#classes tr.cls[data-id="Lop DA"]');
+const stu = await sp.$$eval('#classes tr.stu td:first-child', t => t.map(x => x.textContent));
+check('thống kê: mở lớp thấy học sinh và dòng lưu đáp án', stu.includes('Không tên') && stu.some(t => /Lưu đáp án/.test(t)), stu.join('|'));
+await sp.click('#classes th[data-sort="calls"]');
+const callsCol = await sp.$$eval('#classes tr.cls td:nth-child(3)', t => t.map(x => +x.textContent.replace(/\D/g, '')));
+check('thống kê: sắp xếp theo cột', callsCol.every((v, i) => !i || v <= callsCol[i - 1]), callsCol.join('|'));
+await sp.click('#months tbody tr[data-month]');
+await sp.waitForFunction(() => /Tháng/.test(document.querySelector('#periodLbl').textContent));
+check('thống kê: bấm một tháng thì xem chi tiết tháng đó', /^\d{4}-\d{2}$/.test(await sp.inputValue('#days')) && !!(await sp.$('#months tr.sel')) && !!(await sp.$('#classes tr.cls')));
+await sp.screenshot({ path: path.join(process.env.SHOT_DIR || tmp, 'stats.png'), fullPage: true });
+await sp.close();
 
 await page.evaluate(() => window.scrollTo(0, 0));
 await drop(...await center('#drop'), [mk('Z.png')]);

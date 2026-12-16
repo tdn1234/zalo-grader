@@ -14,12 +14,15 @@ import logging
 import os
 import time
 from contextlib import asynccontextmanager
+from datetime import datetime
+from zoneinfo import ZoneInfo
 
 from fastapi.concurrency import run_in_threadpool
 
 from . import db, gemini, grammar, qwen, speaking
 
 log = logging.getLogger("service")
+VN_TZ = ZoneInfo("Asia/Ho_Chi_Minh")
 
 # Số bài chấm cùng lúc (upload + thư mục dùng chung), tính riêng cho 2 làn: gói miễn phí bị giới hạn số request/phút,
 # còn Alibaba và Gemini trả phí chạy được nhiều bài hơn.
@@ -139,9 +142,10 @@ def _both_failed(ali: gemini.GeminiError, gem: gemini.GeminiError) -> gemini.Gem
     return gemini.GeminiError(f"{ali} Chuyển sang Gemini cũng lỗi: {gem}", code, min(waits, default=None))
 
 
-async def grade(kind: str, data: bytes, filename: str, cls: dict | None, student: str = "",
+async def grade(kind: str, data: bytes, filename: str, cls: dict | None, student: str | None = None,
                 force: bool = False, provider: str | None = None) -> tuple[dict, bool]:
-    """Chấm một file bằng AI đang chọn. Trả về (dòng results, cached). Ném ValueError / gemini.GeminiError."""
+    """Chấm một file bằng AI đang chọn. Trả về (dòng results, cached). Ném ValueError / gemini.GeminiError.
+    student: None = không rõ (giữ tên đã lưu khi lấy từ cache), "" = giáo viên chọn "Không tên"."""
     provider = provider or get_provider(kind)
     answer = cls[db.ANSWER_FIELD[kind]].strip() if cls else ""
     class_name = cls["name"] if cls else ""
@@ -152,7 +156,7 @@ async def grade(kind: str, data: bytes, filename: str, cls: dict | None, student
         if not row:
             return None
         changes = {"class_name": class_name}
-        if student.strip():
+        if student is not None:
             changes["student"] = student
         return db.update_result(row["id"], **changes)
 
@@ -174,10 +178,25 @@ async def grade(kind: str, data: bytes, filename: str, cls: dict | None, student
         except gemini.GeminiError as e2:
             raise _both_failed(e, e2) from e2
         usage = {**usage, "fallback": fallback}
-    row = db.save_result(kind=kind, file_hash=file_hash, answer=answer, class_name=class_name, student=student,
+    row = db.save_result(kind=kind, file_hash=file_hash, answer=answer, class_name=class_name, student=student or "",
                          filename=filename, result=result.model_dump(), usage=usage, image=image,
                          provider=provider, latency_ms=latency_ms)
     return row, False
+
+
+async def read_answer_key(row: dict, edits: list[dict], class_name: str) -> dict:
+    """Đọc đáp án đầy đủ từ ảnh của một bài ngữ pháp đã chấm (chưa lưu vào lớp, giáo viên xem và sửa trước)."""
+    corrections = json.loads(row["result"]).get("corrections", [])
+    for c, ed in zip(corrections, edits):
+        c["on"] = bool(ed.get("on", True))
+        c["correct"] = str(ed.get("correct") or c["correct"])
+    async with _slot(lambda: _lane("gemini")):
+        started = time.monotonic()
+        key, usage = await run_in_threadpool(grammar.read_answer_key, row["image"], corrections, row["answer"])
+        latency_ms = int((time.monotonic() - started) * 1000)
+    db.add_answer_stat(usage=usage, latency_ms=latency_ms, class_name=class_name, file_hash=row["file_hash"])
+    return {"title": key.title, "text": grammar.format_answer_key(key, datetime.now(VN_TZ).strftime("%d/%m/%Y")),
+            "skipped": [s for s in key.skipped if s.strip()], "usage": usage}
 
 
 def edit_metrics(result: dict, edits: dict) -> tuple[int, int, bool]:

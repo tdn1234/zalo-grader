@@ -98,6 +98,10 @@
   #acBox div.add { color:#2e6bd6; border-top:1px solid var(--line); }
   #acBox div .cl { color:var(--muted); font-size:12px; margin-left:6px; }
   #stuInp { font:inherit; font-size:17px; font-weight:600; color:var(--red); border:1px solid var(--line); border-radius:8px; padding:7px 10px; width:220px; }
+  input.need { border-color:var(--red) !important; box-shadow:0 0 0 3px rgba(217,45,32,.18); }   /* chưa chọn học sinh */
+  .save-ans { border-color:#15b79e; color:#107569; font-weight:600; }
+  .ans-box { margin-top:10px; padding:12px; border:1px solid #99f6e0; background:#f6fefc; border-radius:10px; }
+  .ans-box textarea { width:100%; min-height:180px; resize:vertical; margin-top:6px; }
   .waiting { color:#b54708; }
   .name-opt { font-size:13px; color:var(--muted); display:flex; align-items:center; gap:4px; }
   button { font:inherit; font-size:14px; border:1px solid var(--line); background:#fff; border-radius:8px; padding:6px 12px; cursor:pointer; }
@@ -161,7 +165,7 @@
   <h1>Chấm bài tiếng Anh</h1>
   <label class="prov" title="AI dùng để chấm cả bài kéo thả lẫn thư mục theo dõi. Khởi động lại app thì về lựa chọn mặc định.">AI:
     <select id="provSel"><option value="gemini">Gemini (chỉ miễn phí)</option></select></label>
-  <a href="/thong-ke.html" class="nav-link">Thống kê so sánh</a>
+  <a href="/thong-ke.html" class="nav-link">Thống kê</a>
   <span class="status" id="status"></span>
   <button id="mdlBtn" class="mdl-btn" title="Trạng thái xoay vòng model Gemini">Model…</button>
   <div class="mdl-pop" id="mdlPop" hidden></div>
@@ -176,7 +180,7 @@
   <div class="sticky-top" id="stickyTop">
   <div class="classbar">
     <label class="big">Lớp: <select id="clsSel"></select></label>
-    <label class="big">Học sinh: <input type="text" id="stuInp" placeholder="Tên học sinh (tuỳ chọn)" title="Áp dụng cho tất cả bài kéo thả đang có trên trang"></label>
+    <label class="big">Học sinh: <input type="text" id="stuInp" placeholder="Chọn học sinh (bắt buộc)" title="Áp dụng cho tất cả bài kéo thả đang có trên trang"></label>
     <button id="ansToggle">✎ Sửa đáp án</button>
     <button id="clsMgrToggle">👥 Lớp &amp; học sinh <span class="cls-sum" id="clsSumBar" title="Tổng số lớp và học sinh (học sinh học 2 lớp được đếm ở cả hai lớp)"></span></button>
     <span class="muted" id="ansInfo"></span>
@@ -365,6 +369,7 @@ async function loadClasses(renamed = null) {   // renamed = { from, to }: giữ 
   $$('select.card-cls:not([disabled])').forEach(s => { const v = renamed && s.value === renamed.from ? renamed.to : s.value; s.innerHTML = classOptions(v); });
   fillAnswerPanel();
   renderClsMgr();
+  $$('.card').forEach(c => c._updSaveAns?.());
 }
 
 function setLastClass(v) {
@@ -560,6 +565,21 @@ $('#stuSave').onclick = async () => {
   catch (err) { toast(err.message); }
 };
 
+// ---------- tên học sinh: bắt buộc, không muốn chọn thì chọn "Không tên" (server lưu tên rỗng, ảnh không ghi tên) ----------
+const NO_NAME = 'Không tên';
+const isNoName = v => fold(v) === fold(NO_NAME);
+const studentName = card => { const v = $('.student', card).value.trim(); return isNoName(v) ? '' : v; };
+
+// Mọi card đều đã chọn tên (hoặc "Không tên")? Chưa thì báo và đưa con trỏ về ô tên.
+function ensureStudent(cards) {
+  const miss = cards.find(c => !$('.student', c).value.trim());
+  if (!miss) return true;
+  const el = miss._source === 'upload' ? $('#stuInp') : $('.student', miss);
+  el.classList.add('need'); el.focus();
+  toast(`Chưa chọn học sinh. Chọn tên, hoặc chọn "${NO_NAME}" nếu không muốn ghi tên.`, 3500);
+  return false;
+}
+
 // ---------- gợi ý tên học sinh khi gõ ----------
 // Ô "Học sinh" ở thanh trên và ô tên trên card kéo thả: gợi ý học sinh MỌI lớp (lớp đang chọn lên đầu, kèm tên lớp);
 // chọn một tên thì lớp tự đổi theo học sinh đó (đáp án nạp lại, mọi card kéo thả đổi theo).
@@ -593,13 +613,18 @@ function acMatches(q, cls, all) {
 
 function acShow(input) {
   acInput = input;
-  const cls = classForInput(input), q = input.value.trim();
+  const cls = classForInput(input), q = isNoName(input.value) ? '' : input.value.trim();
   const { hits, exact } = acMatches(q, cls, isSharedInput(input));
   acItems = hits.map(h => ({ type: 'pick', ...h }));
+  // "Không tên": đầu danh sách khi chưa gõ gì, đang gõ thì chỉ hiện khi khớp và nằm sau các tên thật
+  if (!q) acItems.unshift({ type: 'none' });
+  else if (fold(NO_NAME).split(' ').some(w => w.startsWith(fold(q))) || fold(NO_NAME).startsWith(fold(q))) acItems.push({ type: 'none' });
   if (q && cls && !exact) acItems.push({ type: 'add', name: q, cls });
   if (!acItems.length || (hits.length === 1 && hits[0].name === q && hits[0].cls === cls && !acItems.some(i => i.type === 'add'))) { acHide(); return; }
   acIdx = q && hits.length ? 0 : -1;
-  acBox.innerHTML = acItems.map((it, i) => it.type === 'add'
+  acBox.innerHTML = acItems.map((it, i) => it.type === 'none'
+    ? `<div class="none" data-i="${i}">${NO_NAME}<span class="cl">không ghi tên lên ảnh</span></div>`
+    : it.type === 'add'
     ? `<div class="add" data-i="${i}">+ Thêm "${esc(it.name.split(/\s+/)[0])}" vào lớp ${esc(it.cls.name)}</div>`
     : `<div data-i="${i}" class="${i === acIdx ? 'act' : ''}">${esc(it.name)}${it.label ? `<span class="cl">${esc(it.cls.name)}</span>` : ''}</div>`).join('');
   const r = input.getBoundingClientRect();
@@ -630,6 +655,11 @@ async function acChoose(i) {
     } catch (err) { toast(err.message); }
     acHide(); return;
   }
+  if (it.type === 'none') {
+    input.value = input._acPicked = NO_NAME;
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    acHide(); return;
+  }
   input.value = input._acPicked = it.name;
   input.dispatchEvent(new Event('input', { bubbles: true }));   // để đồng bộ các card như khi gõ
   acHide();
@@ -647,8 +677,16 @@ document.addEventListener('change', e => {
   const owners = classes.filter(has);
   if (owners.length === 1) selectClassOf(owners[0]);
 });
-document.addEventListener('focusin', e => { if (isStudentInput(e.target)) acShow(e.target); });
-document.addEventListener('input', e => { if (isStudentInput(e.target) && e.isTrusted) acShow(e.target); });
+document.addEventListener('focusin', e => {
+  if (!isStudentInput(e.target)) return;
+  if (isNoName(e.target.value)) e.target.select();   // gõ tên mới thì thay luôn chữ "Không tên"
+  acShow(e.target);
+});
+document.addEventListener('input', e => {
+  if (!isStudentInput(e.target)) return;
+  if (e.target.value.trim()) $$('input.need').forEach(i => i.classList.remove('need'));
+  if (e.isTrusted) acShow(e.target);
+});
 document.addEventListener('focusout', e => { if (e.target === acInput) setTimeout(() => { if (document.activeElement !== acInput) acHide(); }, 120); });
 document.addEventListener('keydown', e => {
   if (acBox.hidden || e.target !== acInput) return;
@@ -718,6 +756,7 @@ function updateStartBtn() {
 }
 
 $('#startBtn').addEventListener('click', async () => {
+  if (!ensureStudent(waitingCards())) return;
   await saveAnswers();   // chấm theo đáp án mới nhất đang gõ
   // card mới nằm trên cùng -> chấm từ bài thả trước
   waitingCards().reverse().forEach(c => enqueue(c, false));
@@ -730,7 +769,8 @@ function syncClass(v) {
   const cards = uploadCards();
   cards.forEach(c => { $('.card-cls', c).value = String(v || ''); });
   const graded = cards.filter(c => c._state === 'done' || c._state === 'error');
-  if (graded.length && confirm(`Chấm lại ${graded.length} bài đã chấm theo đáp án của lớp mới?`)) graded.forEach(c => enqueue(c, false));
+  cards.forEach(c => c._updSaveAns?.());
+  if (graded.length && confirm(`Chấm lại ${graded.length} bài đã chấm theo đáp án của lớp mới?`) && ensureStudent(graded)) graded.forEach(c => enqueue(c, false));
 }
 
 // Đổi tên học sinh ở thanh trên hoặc trên một card kéo thả -> mọi card kéo thả đổi theo
@@ -772,7 +812,7 @@ async function grade({ card, force }) {
   const fd = new FormData();
   fd.append('file', card._file);
   fd.append('class_id', $('.card-cls', card).value);
-  fd.append('student', $('.student', card).value);
+  fd.append('student', $('.student', card).value);   // "Không tên": server lưu tên rỗng
   fd.append('force', force ? '1' : '0');
   try {
     const data = await api(`/api/${card._kind}`, { method: 'POST', body: fd });
@@ -803,19 +843,20 @@ function createCard({ file, kind, name, classId = '', className = '', student = 
       <span class="tag k-${kind}">${kind === 'speaking' ? 'Phát âm' : 'Ngữ pháp'}</span>
       <span class="name" title="${esc(name)}">${esc(name)}</span>
       ${clsCtl}
-      <input type="text" class="student" placeholder="Tên học sinh (tuỳ chọn)" value="${esc(student)}">
+      <input type="text" class="student" placeholder="Chọn học sinh (bắt buộc)" value="${esc(student)}">
       <div class="actions"><button class="retry" title="Gọi Gemini chấm mới, bỏ qua kết quả đã lưu" ${file ? '' : 'hidden'}>Chấm lại</button>${card._source === 'inbox' ? '<button class="done-btn" title="Đã copy và gửi Zalo xong, ẩn card này">✓ Xong</button>' : ''}<button class="remove" title="Đóng card (không xoá lịch sử)">✕</button></div>
     </div>
     <div class="meta"></div>
     <div class="body"><div class="spinner">Đang chờ…</div></div>`;
-  $('.retry', card).onclick = () => enqueue(card, true);
+  $('.retry', card).onclick = () => { if (ensureStudent([card])) enqueue(card, true); };
   $('.remove', card).onclick = () => { card.remove(); updateStartBtn(); };
   if (card._source === 'inbox') $('.done-btn', card).onclick = async () => {
     try { await api(`/api/inbox/${inboxId}/done`, { method: 'POST' }); card.remove(); ibShown.delete(inboxId); }
     catch (e) { toast(e.message); }
   };
   card._saveStudent = debounce(() => {
-    if (card._resultId) api(`/api/results/${card._resultId}`, sendJson('PUT', { student: $('.student', card).value })).catch(err => toast(err.message));
+    const student = $('.student', card).value.trim();
+    if (card._resultId && student) api(`/api/results/${card._resultId}`, sendJson('PUT', { student })).catch(err => toast(err.message));
   }, 700);
   $('.card-cls', card).onchange = e => {
     if (card._source !== 'upload') { enqueue(card, false); return; }
@@ -832,7 +873,7 @@ function createCard({ file, kind, name, classId = '', className = '', student = 
 
 function showResult(card, d) {
   card._resultId = d.id;
-  if (d.student && !$('.student', card).value) $('.student', card).value = d.student;
+  if (!$('.student', card).value.trim()) $('.student', card).value = d.student || NO_NAME;
   const pv = d.provider || d.usage?.provider || 'gemini';
   const mdl = d.usage?.model ? ` · chấm bằng <span class="tag p-${pv}">${pv === 'alibaba' ? 'Alibaba' : 'Gemini'}</span> <b>${esc(d.usage.model)}</b>${d.usage.paid ? ' <span class="tag paid" title="Chấm bằng key Gemini trả phí vì hết lượt miễn phí">trả phí</span>' : ''}` : '';
   const ans = (d.answer ? `theo đáp án lớp <b>${esc(d.class_name)}</b>` : (d.class_name ? `lớp ${esc(d.class_name)}, chưa có đáp án → AI tự chấm` : 'không dùng đáp án')) + mdl;
@@ -1038,6 +1079,8 @@ function renderGrammar(card, d) {
     list.append(row);
   });
 
+  saveAnswerBlock(card, d, state);
+
   const img = new Image();
   img.onload = draw;
   img.src = d.image;
@@ -1105,7 +1148,8 @@ function renderGrammar(card, d) {
 
     // 2. tên học sinh: chỉ khi còn lỗi được chọn, có tên và đang bật. Chữ to ≈2,5 lần chữ đáp án,
     //    đặt ở chỗ trống gần tâm ảnh nhất, không đè chữ trong ảnh, khung lỗi, chữ đáp án, mũi tên.
-    const name = $('.student', card).value.trim();
+    const name = studentName(card);
+    if (!clean) $('.name-opt', body).hidden = !name;   // "Không tên": không có gì để ghi lên ảnh
     let label = null, band = 0;
     if (on.length && name && $('.name-on', body).checked) {
       const fsList = items.map(i => i.fs).sort((a, b) => a - b);
@@ -1177,6 +1221,69 @@ function renderGrammar(card, d) {
   };
 }
 
+// ---------- lưu kết quả vào đáp án ngữ pháp của lớp ----------
+// Kết quả chấm chỉ có câu sai, nên bấm nút mới gọi AI đọc lại ảnh để lập đáp án đầy đủ; giáo viên xem, sửa rồi mới lưu.
+function saveAnswerBlock(card, d, state) {
+  const wrap = document.createElement('div');
+  wrap.innerHTML = `<div class="row"><button class="save-ans"></button><span class="muted save-ans-info"></span></div>
+    <div class="ans-box" hidden>
+      <b class="ttl"></b> <span class="muted">Kiểm tra kỹ trước khi lưu: đáp án sai sẽ làm cả lớp bị chấm sai.</span>
+      <div class="error skipped"></div><div class="error dup"></div>
+      <textarea class="ans-text"></textarea>
+      <div class="row"><button class="primary ans-save"></button><button class="ans-cancel">Huỷ</button></div>
+    </div>`;
+  $('.body', card).append(wrap);
+  const btn = $('.save-ans', wrap), info = $('.save-ans-info', wrap), box = $('.ans-box', wrap), text = $('.ans-text', wrap);
+  let sig = null, busy = false;   // sig: trạng thái lỗi lúc đọc đáp án; chưa đổi thì mở lại bản cũ, không gọi AI lần nữa
+  const update = card._updSaveAns = () => {
+    const c = classForInput($('.student', card));
+    btn.disabled = busy || !c;
+    btn.textContent = busy ? 'AI đang đọc đáp án…' : `💾 Lưu vào đáp án${c ? ' lớp ' + c.name : ''}`;
+    btn.title = c ? 'AI đọc lại ảnh để lập đáp án đầy đủ (tốn 1 lượt gọi), bạn xem và sửa trước khi lưu' : '';
+    info.textContent = c ? '' : 'Chọn lớp để lưu được đáp án.';
+    $('.ttl', wrap).textContent = c ? `Thêm vào cuối đáp án ngữ pháp lớp ${c.name}.` : '';
+    $('.ans-save', wrap).textContent = c ? `Lưu vào đáp án lớp ${c.name}` : 'Lưu';
+    $('.ans-save', wrap).disabled = !c;
+    const title = fold((text.value.split('\n')[0] || '').replace(/\([^)]*\)\s*$/, ''));
+    const has = c && title && c.grammar_answer.split('\n').some(l => l.startsWith('###') && fold(l.replace(/\([^)]*\)\s*$/, '')) === title);
+    $('.dup', wrap).textContent = has ? '⚠ Đáp án của lớp đã có bài cùng tên này, lưu nữa sẽ bị trùng.' : '';
+  };
+  text.oninput = update;
+  btn.onclick = async () => {
+    const c = classForInput($('.student', card)); if (!c) return;
+    const corrections = state.map(s => ({ on: s.on, correct: s.correct })), now = JSON.stringify(corrections);
+    if (sig === now) { box.hidden = !box.hidden; update(); return; }
+    busy = true; update();
+    try {
+      const r = await api(`/api/results/${d.id}/answer-key`, sendJson('POST', { class_name: c.name, corrections }));
+      if (!r.text) { toast('AI không đọc được đáp án nào từ ảnh này.', 4000); return; }
+      text.value = r.text; sig = now; box.hidden = false;
+      $('.skipped', wrap).textContent = r.skipped.length ? '⚠ Chưa có đáp án cho: ' + r.skipped.join('; ') + '. Bạn có thể tự thêm vào bên dưới.' : '';
+      usageLine(r.usage, true);   // cộng vào tổng token của phiên
+    } catch (e) { toast(e.message, 4000); }
+    finally { busy = false; update(); loadModels(); }
+  };
+  $('.ans-cancel', wrap).onclick = () => { box.hidden = true; };
+  $('.ans-save', wrap).onclick = async e => {
+    const c = classForInput($('.student', card)), t = text.value.trim(); if (!c || !t) return;
+    e.target.disabled = true;
+    await saveAnswers();   // lưu phần đang gõ ở panel đáp án trước, rồi mới thêm vào cuối
+    ansChain = ansChain.then(async () => {
+      try {
+        const upd = await api(classUrl(c) + '/grammar-answer', sendJson('POST', { text: t }));
+        Object.assign(classById(c.id) || c, upd);
+        if (String(c.id) === ansCls && ansDirty) $('#ansGrammar').value = ($('#ansGrammar').value.trimEnd() + '\n\n' + t).trim();
+        fillAnswerPanel();
+        box.hidden = true; sig = null;
+        toast(`Đã thêm vào đáp án lớp ${c.name}`);
+      } catch (err) { toast('Chưa lưu được đáp án: ' + err.message, 4000); }
+    });
+    await ansChain;
+    $$('.card').forEach(x => x._updSaveAns?.());
+  };
+  update();
+}
+
 // ---------- lịch sử ----------
 async function loadHistory() {
   const p = new URLSearchParams({ kind: $('#hKind').value, class_name: $('#hClass').value, q: $('#hQ').value });
@@ -1189,7 +1296,7 @@ async function loadHistory() {
       <td>${fmtDate(r.created_at)}</td>
       <td><span class="tag k-${r.kind}">${r.kind === 'speaking' ? 'Phát âm' : 'Ngữ pháp'}</span>${r.model ? `<br><span class="muted">${esc(r.model)}</span>` : ''}</td>
       <td>${esc(r.class_name || '—')}${r.has_answer ? ' ✓' : ''}</td>
-      <td>${r.student ? `<b>${esc(r.student)}</b><br>` : ''}<span class="muted">${esc(r.filename)}</span></td>
+      <td>${r.student ? `<b>${esc(r.student)}</b>` : `<span class="muted">${NO_NAME}</span>`}<br><span class="muted">${esc(r.filename)}</span></td>
       <td class="sum" title="${esc(r.summary)}">${esc(r.summary)}</td>
       <td style="white-space:nowrap"><button class="h-open">Mở</button> <button class="h-del" title="Xoá khỏi lịch sử">✕</button></td>
     </tr>`).join('');
@@ -1206,7 +1313,7 @@ async function openResult(id) {
   if (open) { open.scrollIntoView({ behavior: 'smooth', block: 'center' }); return; }
   try {
     const d = await api('/api/results/' + id);
-    const card = createCard({ file: null, kind: d.kind, name: d.filename, className: d.class_name, student: d.student });
+    const card = createCard({ file: null, kind: d.kind, name: d.filename, className: d.class_name, student: d.student || NO_NAME });
     $('#cards').prepend(card);
     showResult(card, d);
     card.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -1283,7 +1390,7 @@ async function pollInbox() {
     try {
       const r = await api('/api/results/' + it.result_id);
       const card = createCard({ file: null, kind: r.kind, name: baseName(it.path), className: r.class_name || it.class_name,
-        student: r.student, source: 'inbox', audioUrl: r.kind === 'speaking' ? `/api/inbox/${it.id}/file` : '',
+        student: r.student || NO_NAME, source: 'inbox', audioUrl: r.kind === 'speaking' ? `/api/inbox/${it.id}/file` : '',
         inboxId: it.id, note: inboxNote(it) });
       $('#ibCards').prepend(card);
       showResult(card, r);

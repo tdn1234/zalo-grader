@@ -917,8 +917,145 @@ def test_db_migration_old_results_table():
         assert backup and "Bin Nguyễn" in backup[-1].read_text(encoding="utf-8")                # bản sao đầy đủ
         db.init()                                                               # chạy lại: không đổi gì
         assert json.loads(classes_store.CLASSES_FILE.read_text(encoding="utf-8")) == data
+
+        # thống kê cũ chưa có lớp/học sinh: lấy từ lịch sử; id trùng nhưng khác giờ chấm (id dùng lại) -> không rõ
+        con = sqlite3.connect(tmp)
+        con.execute("UPDATE results SET class_name = 'k9', student = 'Bin' WHERE id = 1")
+        for c in ("class_name", "student", "file_hash"):
+            con.execute(f"ALTER TABLE grading_stats DROP COLUMN {c}")
+        con.executemany("INSERT INTO grading_stats(result_id, created_at, provider, model, kind, latency_ms) "
+                        "VALUES (1, ?, 'gemini', 'm', 'grammar', 1)", [("2099-01-01T00:00:00Z",), ("2098-01-01T00:00:00Z",)])
+        con.commit(); con.close()
+        db.init()
+        con = sqlite3.connect(tmp)
+        assert con.execute("SELECT class_name, student, file_hash FROM grading_stats ORDER BY id").fetchall() == \
+            [("k9", "Bin", "h"), (None, None, None)]
+        con.close()
     finally:
         db.DB_PATH, classes_store.CLASSES_FILE = old_path, old_file
+
+
+def _img(color) -> bytes:
+    buf = io.BytesIO()
+    Image.new("RGB", (900, 700), color).save(buf, format="JPEG")
+    return buf.getvalue()
+
+
+def test_no_name_student():
+    data = _img((250, 249, 240))
+    post = lambda **f: client.post("/api/grammar", files={"file": ("kt.jpg", data, "image/jpeg")}, data=f).json()  # noqa: E731
+    r = post(student="Bin")
+    assert r["student"] == "Bin" and r["cached"] is False
+    r = post()                                    # không gửi tên: giữ tên đã lưu
+    assert r["student"] == "Bin" and r["cached"] is True
+    r = post(student="Không tên")                 # chọn "Không tên": bỏ tên
+    assert r["student"] == "" and r["cached"] is True
+    client.put(f"/api/results/{r['id']}", json={"student": "Na"})
+    client.put(f"/api/results/{r['id']}", json={"student": ""})        # ô tên đang trống: không xoá tên
+    assert client.get(f"/api/results/{r['id']}").json()["student"] == "Na"
+    client.put(f"/api/results/{r['id']}", json={"student": "khong ten"})
+    assert client.get(f"/api/results/{r['id']}").json()["student"] == ""
+
+
+def test_answer_key():
+    from app.grammar import AnswerItem, AnswerKey, format_answer_key
+
+    I = lambda s, n, a, c="": AnswerItem(section=s, number=n, answer=a, context=c)  # noqa: E731,E741
+    assert format_answer_key(AnswerKey(title="Unit 3\n### x", skipped=[], items=[
+        I("Bài 1", "1", "goes", "She ... to school"), I("Bài 1", "2.", "an"), I("Bài 2:", "", "B"), I("Bài 2:", "3", " ")]),
+        "16/12/2026") == "### Unit 3 ### x (16/12/2026)\nBài 1:\n1. goes (She ... to school)\n2. an\nBài 2:\n- B"
+    assert format_answer_key(AnswerKey(title="x", items=[], skipped=[]), "d") == ""
+
+    client.post("/api/classes", json={"name": "dk1"})
+    client.put("/api/classes/dk1", json={"grammar_answer": "1. cũ", "speaking_answer": "Hello"})
+    r = client.post("/api/grammar", files={"file": ("dk.jpg", _img((251, 244, 238)), "image/jpeg")},
+                    data={"student": "Không tên", "class_id": "dk1"}).json()
+    n = len(r["corrections"])
+    assert n == 2
+    url = f"/api/results/{r['id']}/answer-key"
+    body = {"class_name": "DK1", "corrections": [{"on": False, "correct": "x"}, {"on": True, "correct": "đáp án cô sửa"}]}
+    k = client.post(url, json=body).json()
+    assert k["text"].startswith("### Bài giả lập (") and "1. đáp án cô sửa\n2. reads (She ... books)" in k["text"], k
+    assert k["skipped"] and k["usage"]["total"] > 0
+    assert _class("dk1")["grammar_answer"] == "1. cũ"                          # mới xem trước, chưa lưu
+    assert client.post(url, json={"class_name": "khong-co"}).status_code == 404
+    assert client.post("/api/results/999999/answer-key", json=body).status_code == 404
+
+    u = "/api/classes/dk1/grammar-answer"
+    c = client.post(u, json={"text": k["text"]}).json()
+    assert c["grammar_answer"] == "1. cũ\n\n" + k["text"] and c["speaking_answer"] == "Hello"   # thêm vào cuối
+    assert client.post(u, json={"text": "  "}).status_code == 400
+    assert client.post("/api/classes/khong-co/grammar-answer", json={"text": "a"}).status_code == 404
+    v = client.post("/api/speaking", files={"file": ("a.mp4", make_video(700), "video/mp4")}).json()
+    assert client.post(f"/api/results/{v['id']}/answer-key", json=body).status_code == 400          # video không có nút này
+
+    st = next(x for x in client.get("/api/stats").json()["classes"] if x["class_name"] == "dk1")
+    assert st["count"] == 1 and st["calls"] == 2 and st["answers"]["calls"] == 1                     # lượt đọc đáp án tính riêng
+    assert [(s["student"], s["count"], s["calls"]) for s in st["students"]] == [("", 1, 1)]
+    assert all(x["kind"] != "answer" or x["message_edited_rate"] is None for x in client.get("/api/stats").json()["models"])
+
+
+def test_stats_by_class_student_month():
+    from app import db, stats
+
+    client.post("/api/classes", json={"name": "tk1"})
+    img, img2 = _img((245, 251, 238)), _img((238, 244, 251))
+    post = lambda d, **f: client.post("/api/grammar", files={"file": ("tk.jpg", d, "image/jpeg")},  # noqa: E731
+                                      data={"class_id": "tk1", **f}).json()
+    cls = lambda q="", n="tk1": next((c for c in client.get("/api/stats" + q).json()["classes"] if c["class_name"] == n), None)  # noqa: E731
+    r = post(img, student="Bin")
+    r = post(img, student="Bin", force="1")       # chấm lại: 1 bài, 2 lượt gọi
+    post(img, student="Bin")                      # lấy từ bộ nhớ: không tính
+    post(img2, student="Không tên")
+    c = cls()
+    assert (c["count"], c["calls"]) == (2, 3)
+    assert [(s["student"], s["count"], s["calls"]) for s in c["students"]] == [("Bin", 1, 2), ("", 1, 1)]
+    assert c["input"] == 3 * 1800 and c["output"] == 3 * 650 and c["tokens"] == c["input"] + c["output"]
+
+    client.put("/api/prices/mock", json={"input_per_m": 1.0, "output_per_m": 2.0, "note": "test"})
+    c = cls()
+    assert c["actual_cost"] == 0 and abs(c["full_cost"] - 3 * (1800 + 1300) / 1e6) < 1e-9 and c["unpriced"] == 0
+    with db._conn() as con:                       # một lượt chấm bằng key trả phí
+        con.execute("UPDATE grading_stats SET paid = 1 WHERE result_id = ?", (r["id"],))
+    assert abs(cls()["actual_cost"] - 3100 / 1e6) < 1e-9
+
+    client.put(f"/api/results/{r['id']}", json={"student": "Na"})              # sửa tên: cả 2 lượt của bài đó đổi theo
+    assert [(s["student"], s["calls"]) for s in cls()["students"]] == [("Na", 2), ("", 1)]
+    client.put("/api/classes/tk1", json={"name": "tk2"})                       # đổi tên lớp: đổi theo
+    assert cls() is None and cls(n="tk2")["calls"] == 3
+    client.delete(f"/api/results/{r['id']}")                                   # xoá lịch sử, xoá lớp: vẫn giữ số liệu
+    client.delete("/api/classes/tk2")
+    assert cls(n="tk2")["calls"] == 3
+    with db._conn() as con:
+        assert not con.execute("SELECT 1 FROM grading_stats WHERE result_id = ?", (r["id"],)).fetchone()
+
+    # theo tháng, giờ Việt Nam: 17:00 UTC ngày cuối tháng đã là tháng sau
+    assert [d.strftime("%Y-%m-%d %H") for d in stats.month_range("2026-12")] == ["2026-11-30 17", "2026-12-31 17"]
+    now = db._now()
+    start = stats.month_range(stats._month_of(db._iso(now)))[0]
+    prev = stats._month_of(db._iso(start - db.timedelta(hours=1)))
+    with db._conn() as con:
+        ids = [x[0] for x in con.execute("SELECT id FROM grading_stats WHERE class_name = 'tk2' ORDER BY id")]
+        con.execute("UPDATE grading_stats SET created_at = ? WHERE id = ?", (db._iso(start - db.timedelta(hours=1)), ids[0]))
+        con.execute("UPDATE grading_stats SET created_at = ? WHERE id = ?", (db._iso(start), ids[1]))
+    assert cls(f"?month={prev}", "tk2")["calls"] == 1
+    assert cls(f"?month={stats._month_of(db._iso(now))}", "tk2")["calls"] == 2
+    s = client.get("/api/stats?days=7").json()
+    months = {m["month"]: m for m in s["months"]}
+    assert months[prev]["calls"] >= 1 and s["months"][0]["month"] > prev                  # bảng tháng không phụ thuộc bộ lọc ngày
+    assert client.get("/api/stats?month=2026-13").status_code == 400
+
+    # quá 1 năm thì xoá
+    with db._conn() as con:
+        con.execute("UPDATE grading_stats SET created_at = ? WHERE id = ?", (db._iso(now - db.timedelta(days=366)), ids[0]))
+    db.purge_expired()
+    with db._conn() as con:
+        assert not con.execute("SELECT 1 FROM grading_stats WHERE id = ?", (ids[0],)).fetchone()
+
+    assert s["usd_vnd"] == 26000
+    assert client.put("/api/settings/usd-vnd", json={"usd_vnd": 25500}).status_code == 200
+    assert client.put("/api/settings/usd-vnd", json={"usd_vnd": 1}).status_code == 400
+    assert client.get("/api/stats").json()["usd_vnd"] == 25500
 
 
 def test_classes_json_file():

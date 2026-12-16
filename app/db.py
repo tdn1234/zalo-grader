@@ -14,7 +14,7 @@ from . import classes_store
 DATA_DIR = Path(os.getenv("DATA_DIR", "data"))
 DB_PATH = DATA_DIR / "grader.db"
 RETENTION_DAYS = int(os.getenv("RETENTION_DAYS", "30"))
-STATS_DAYS = int(os.getenv("STATS_DAYS", "365"))  # số liệu thống kê (không có dữ liệu học sinh) giữ lâu hơn
+STATS_DAYS = int(os.getenv("STATS_DAYS", "365"))  # số liệu thống kê (có tên lớp + nickname, không có bài làm) giữ lâu hơn
 # Giá tham khảo (USD/1 triệu token) tìm được 12/2026, CẦN KIỂM TRA lại trên trang giá chính thức
 DEFAULT_PRICES = [
     # model, provider, input, output, audio, ghi chú
@@ -73,13 +73,13 @@ CREATE TABLE IF NOT EXISTS inbox (
     updated_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_inbox_status ON inbox(status);
-CREATE TABLE IF NOT EXISTS grading_stats (   -- số liệu so sánh model, giữ STATS_DAYS ngày, KHÔNG có dữ liệu học sinh
+CREATE TABLE IF NOT EXISTS grading_stats (   -- số liệu so sánh model, giữ STATS_DAYS ngày (chỉ có tên lớp + nickname, không có bài làm)
     id INTEGER PRIMARY KEY,
     result_id INTEGER,
     created_at TEXT NOT NULL,
     provider TEXT NOT NULL,
     model TEXT NOT NULL,
-    kind TEXT NOT NULL,
+    kind TEXT NOT NULL,                           -- speaking | grammar | answer (đọc đáp án từ ảnh để lưu cho lớp)
     latency_ms INTEGER NOT NULL,
     input_tokens INTEGER NOT NULL DEFAULT 0,
     output_tokens INTEGER NOT NULL DEFAULT 0,
@@ -89,10 +89,14 @@ CREATE TABLE IF NOT EXISTS grading_stats (   -- số liệu so sánh model, gi�
     n_unchecked INTEGER NOT NULL DEFAULT 0,       -- lỗi giáo viên bỏ chọn (AI đánh dấu nhầm)
     n_answer_changed INTEGER NOT NULL DEFAULT 0,  -- đáp án đỏ giáo viên phải sửa
     message_edited INTEGER NOT NULL DEFAULT 0,
-    paid INTEGER NOT NULL DEFAULT 0              -- 1 = chấm bằng key Gemini trả phí (GEMINI_API_KEY_PAID)
+    paid INTEGER NOT NULL DEFAULT 0,             -- 1 = chấm bằng key Gemini trả phí (GEMINI_API_KEY_PAID)
+    class_name TEXT,                             -- NULL = số liệu cũ, không rõ lớp; '' = không chọn lớp
+    student TEXT,                                -- NULL = không rõ / không tính cho học sinh nào; '' = không tên
+    file_hash TEXT                               -- để đếm số bài (chấm lại cùng file vẫn là 1 bài)
 );
 CREATE INDEX IF NOT EXISTS idx_stats_created ON grading_stats(created_at);
 CREATE INDEX IF NOT EXISTS idx_stats_result ON grading_stats(result_id);
+CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS prices (           -- USD / 1 triệu token, giáo viên sửa được trên trang thống kê
     model TEXT PRIMARY KEY,
     provider TEXT NOT NULL,
@@ -145,8 +149,15 @@ def init() -> None:
             con.execute("ALTER TABLE results ADD COLUMN provider TEXT NOT NULL DEFAULT 'gemini'")
         if "latency_ms" not in cols:
             con.execute("ALTER TABLE results ADD COLUMN latency_ms INTEGER")
-        if "paid" not in {r[1] for r in con.execute("PRAGMA table_info(grading_stats)")}:
+        cols = {r[1] for r in con.execute("PRAGMA table_info(grading_stats)")}
+        if "paid" not in cols:
             con.execute("ALTER TABLE grading_stats ADD COLUMN paid INTEGER NOT NULL DEFAULT 0")
+        if "class_name" not in cols:  # DB cũ: lấy lớp, học sinh từ những bài còn trong lịch sử; không còn thì để NULL
+            for c in ("class_name", "student", "file_hash"):
+                con.execute(f"ALTER TABLE grading_stats ADD COLUMN {c} TEXT")
+            # so cả created_at vì SQLite có thể dùng lại id của kết quả đã xoá
+            con.execute("UPDATE grading_stats SET (class_name, student, file_hash) = (SELECT class_name, student, file_hash "
+                        "FROM results r WHERE r.id = result_id AND r.created_at = grading_stats.created_at)")
         con.executemany("INSERT OR IGNORE INTO prices(model, provider, input_per_m, output_per_m, audio_per_m, note, "
                         "updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)", [(*p, _iso(_now())) for p in DEFAULT_PRICES])
         _migrate_classes(con)
@@ -254,6 +265,8 @@ def update_class(class_name: str, **fields) -> dict | None:
         with _conn() as con:
             con.execute("DELETE FROM class_answers WHERE name = ? AND name != ?", (renamed["name"], cur["name"]))
             con.execute("UPDATE class_answers SET name = ? WHERE name = ?", (renamed["name"], cur["name"]))
+            con.execute("UPDATE grading_stats SET class_name = ? WHERE class_name = ? COLLATE NOCASE",
+                        (renamed["name"], cur["name"]))
         cur = renamed
     answers = {k: fields[k] for k in ("speaking_answer", "grammar_answer") if fields.get(k) is not None}
     if answers:
@@ -263,6 +276,22 @@ def update_class(class_name: str, **fields) -> dict | None:
             con.execute(f"UPDATE class_answers SET {sets}, updated_at = ? WHERE name = ?",
                         (*answers.values(), _iso(_now()), cur["name"]))
     return get_class_by_name(cur["name"])
+
+
+def append_grammar_answer(class_name: str, text: str) -> dict | None:
+    """Thêm đáp án một bài vào CUỐI đáp án ngữ pháp của lớp (không đụng đáp án cũ)."""
+    c = classes_store.get(class_name or "")
+    if not c:
+        return None
+    text = (text or "").strip()
+    if not text:
+        raise ValueError("Đáp án đang trống.")
+    with _conn() as con:
+        con.execute("INSERT OR IGNORE INTO class_answers(name, updated_at) VALUES (?, ?)", (c["name"], _iso(_now())))
+        old = con.execute("SELECT grammar_answer FROM class_answers WHERE name = ?", (c["name"],)).fetchone()[0].rstrip()
+        con.execute("UPDATE class_answers SET grammar_answer = ?, updated_at = ? WHERE name = ?",
+                    (f"{old}\n\n{text}" if old.strip() else text, _iso(_now()), c["name"]))
+    return get_class_by_name(c["name"])
 
 
 def delete_class(name: str) -> bool:
@@ -284,6 +313,25 @@ def find_cached(kind: str, file_hash: str, ans_hash: str, provider: str = "gemin
     return dict(r) if r else None
 
 
+def _insert_stat(con, *, kind: str, usage: dict, provider: str, latency_ms: int, class_name: str, student: str | None,
+                 file_hash: str, now: str, result_id: int | None = None, n_corrections: int = 0) -> None:
+    mods = usage.get("input_by_modality") or {}
+    con.execute(
+        "INSERT INTO grading_stats(result_id, created_at, provider, model, kind, latency_ms, input_tokens, output_tokens, "
+        "thinking_tokens, audio_tokens, n_corrections, paid, class_name, student, file_hash) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        (result_id, now, provider, usage.get("model", ""), kind, latency_ms, usage.get("input", 0), usage.get("output", 0),
+         usage.get("thinking", 0), mods.get("AUDIO", 0), n_corrections, 1 if usage.get("paid") else 0,
+         class_name, student, file_hash))
+
+
+def add_answer_stat(*, usage: dict, latency_ms: int, class_name: str, file_hash: str) -> None:
+    """Một lượt gọi AI để đọc đáp án từ ảnh: tính cho lớp, không tính cho học sinh nào."""
+    with _conn() as con:
+        _insert_stat(con, kind="answer", usage=usage, provider="gemini", latency_ms=latency_ms, class_name=class_name,
+                     student=None, file_hash=file_hash, now=_iso(_now()))
+
+
 def save_result(*, kind: str, file_hash: str, answer: str, class_name: str, student: str, filename: str,
                 result: dict, usage: dict, image: bytes | None = None, provider: str = "gemini",
                 latency_ms: int | None = None) -> dict:
@@ -297,14 +345,9 @@ def save_result(*, kind: str, file_hash: str, answer: str, class_name: str, stud
         )
         new_id = cur.lastrowid
         if latency_ms is not None:  # số liệu so sánh model (chỉ khi thật sự gọi AI)
-            mods = usage.get("input_by_modality") or {}
-            con.execute(
-                "INSERT INTO grading_stats(result_id, created_at, provider, model, kind, latency_ms, input_tokens, "
-                "output_tokens, thinking_tokens, audio_tokens, n_corrections, paid) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                (new_id, now, provider, usage.get("model", ""), kind, latency_ms, usage.get("input", 0),
-                 usage.get("output", 0), usage.get("thinking", 0), mods.get("AUDIO", 0),
-                 len(result.get("corrections", [])), 1 if usage.get("paid") else 0),
-            )
+            _insert_stat(con, kind=kind, usage=usage, provider=provider, latency_ms=latency_ms, class_name=class_name,
+                         student=student.strip(), file_hash=file_hash, now=now, result_id=new_id,
+                         n_corrections=len(result.get("corrections", [])))
     return get_result(new_id)
 
 
@@ -326,12 +369,32 @@ def update_result(result_id: int, *, edits: dict | None = None, student: str | N
     if sets:
         with _conn() as con:
             con.execute(f"UPDATE results SET {', '.join(sets)} WHERE id = ?", (*vals, result_id))
+            _sync_stats_owner(con, result_id, student, class_name)
     return get_result(result_id)
+
+
+def _sync_stats_owner(con, result_id: int, student: str | None, class_name: str | None) -> None:
+    """Sửa tên học sinh / lớp của một bài -> thống kê đổi theo, kể cả các lần "Chấm lại" trước của cùng file đó."""
+    s = con.execute("SELECT * FROM grading_stats WHERE result_id = ?", (result_id,)).fetchone()
+    if not s or (student is None and class_name is None):
+        return
+    con.execute("UPDATE grading_stats SET student = ?, class_name = ? WHERE result_id = ? OR "
+                "(kind = ? AND file_hash = ? AND student = ? AND class_name = ?)",
+                (s["student"] if student is None else student.strip(), s["class_name"] if class_name is None else class_name,
+                 result_id, s["kind"], s["file_hash"], s["student"], s["class_name"]))
+
+
+def _detach_stats(con) -> None:
+    """Số liệu của kết quả đã xoá vẫn giữ, nhưng bỏ result_id vì SQLite có thể cấp lại id đó cho bài khác."""
+    con.execute("UPDATE grading_stats SET result_id = NULL WHERE result_id IS NOT NULL "
+                "AND result_id NOT IN (SELECT id FROM results)")
 
 
 def delete_result(result_id: int) -> bool:
     with _conn() as con:
-        return con.execute("DELETE FROM results WHERE id = ?", (result_id,)).rowcount > 0
+        ok = con.execute("DELETE FROM results WHERE id = ?", (result_id,)).rowcount > 0
+        _detach_stats(con)
+        return ok
 
 
 def history(kind: str = "", class_name: str = "", q: str = "", limit: int = 200) -> list[dict]:
@@ -366,7 +429,9 @@ def purge_expired() -> int:
         con.execute("DELETE FROM model_usage WHERE day < ?", (stats_cut.strftime("%Y-%m-%d"),))
         con.execute("DELETE FROM grading_stats WHERE created_at < ?", (_iso(stats_cut),))
         con.execute("DELETE FROM inbox WHERE created_at < ? AND status != 'grading'", (_cutoff(),))
-        return con.execute("DELETE FROM results WHERE created_at < ?", (_cutoff(),)).rowcount
+        n = con.execute("DELETE FROM results WHERE created_at < ?", (_cutoff(),)).rowcount
+        _detach_stats(con)
+        return n
 
 
 # ---------- thư mục theo dõi ----------
@@ -454,18 +519,32 @@ def stats_set_edits(result_id: int, n_unchecked: int, n_answer_changed: int, mes
                     "WHERE result_id = ?", (n_unchecked, n_answer_changed, int(message_edited), result_id))
 
 
-def stats_rows(since_iso: str, kind: str = "") -> list[dict]:
+def stats_rows(since_iso: str, kind: str = "", until_iso: str = "") -> list[dict]:
     sql, args = "SELECT * FROM grading_stats WHERE created_at >= ?", [since_iso]
+    if until_iso:
+        sql += " AND created_at < ?"; args.append(until_iso)
     if kind:
         sql += " AND kind = ?"; args.append(kind)
     with _conn() as con:
         return [dict(r) for r in con.execute(sql, args).fetchall()]
 
 
-def model_usage_since(day: str) -> dict[str, dict]:
+def get_setting(key: str, default: str = "") -> str:
+    with _conn() as con:
+        r = con.execute("SELECT value FROM settings WHERE key = ?", (key,)).fetchone()
+    return r["value"] if r else default
+
+
+def set_setting(key: str, value: str) -> None:
+    with _conn() as con:
+        con.execute("INSERT INTO settings(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                    (key, value))
+
+
+def model_usage_since(day: str, until: str = "9999") -> dict[str, dict]:
     with _conn() as con:
         rows = con.execute("SELECT model, SUM(ok) AS ok, SUM(fail) AS fail FROM model_usage WHERE day >= ? "
-                           "GROUP BY model", (day,)).fetchall()
+                           "AND day < ? GROUP BY model", (day, until)).fetchall()
     return {r["model"]: {"ok": r["ok"], "fail": r["fail"]} for r in rows}
 
 

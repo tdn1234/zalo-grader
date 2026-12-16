@@ -183,6 +183,58 @@ def grade(data: bytes, answer: str = "", provider: str = "gemini") -> tuple[byte
     return image, _clean(result, Image.open(io.BytesIO(image)).size), usage
 
 
+# ---------- đọc đáp án đầy đủ từ ảnh đã chấm (nút "Lưu vào đáp án") ----------
+class AnswerItem(BaseModel):
+    section: str
+    number: str
+    answer: str
+    context: str
+
+
+class AnswerKey(BaseModel):
+    title: str
+    items: list[AnswerItem]
+    skipped: list[str]
+
+
+def format_answer_key(key: AnswerKey, date: str) -> str:
+    """"### Tên bài (ngày)" rồi mỗi câu một dòng; tên phần ("Bài 1:") chỉ ghi khi đổi phần."""
+    one = lambda s: " ".join((s or "").split())  # noqa: E731 - bỏ xuống dòng để "###" chỉ có ở dòng tên bài
+    lines, section = [f"### {one(key.title).lstrip('# ') or 'Bài tập'} ({date})"], ""
+    for it in key.items:
+        if not one(it.answer):
+            continue
+        if one(it.section) != section:
+            section = one(it.section)
+            if section:
+                lines.append(section.rstrip(":") + ":")
+        num, ctx = one(it.number).rstrip("."), one(it.context)
+        lines.append((f"{num}. " if num else "- ") + one(it.answer) + (f" ({ctx})" if ctx else ""))
+    return "\n".join(lines) if len(lines) > 1 else ""
+
+
+def read_answer_key(image: bytes, corrections: list[dict], answer: str = "") -> tuple[AnswerKey, dict]:
+    """image: ảnh JPEG đã lưu; corrections: lỗi đã qua giáo viên duyệt (wrong, correct, on). Luôn dùng Gemini."""
+    if gemini.MOCK:
+        fixed = [AnswerItem(section="Bài 1", number=str(i + 1), answer=c["correct"], context="")
+                 for i, c in enumerate(c for c in corrections if c.get("on", True))]
+        ok = AnswerItem(section="Bài 1", number=str(len(fixed) + 1), answer="reads", context="She ... books")
+        return AnswerKey(title="Bài giả lập", items=[*fixed, ok], skipped=["Bài 2 câu 3: ảnh mờ"]), \
+            gemini.mock_usage({"IMAGE": 1100, "TEXT": 500})
+
+    from google.genai import types
+
+    wrong = [f'- "{c["wrong"]}" -> "{c["correct"]}"' for c in corrections if c.get("on", True)]
+    right = [f'- "{c["wrong"]}"' for c in corrections if not c.get("on", True)]
+    parts = [types.Part.from_bytes(data=image, mime_type="image/jpeg")]
+    if corrections:
+        parts.append(prompts.ANSWER_KEY_REVIEW.format(wrong="\n".join(wrong) or "(không có)", right="\n".join(right) or "(không có)"))
+    if answer.strip():
+        parts.append(prompts.GRAMMAR_ANSWER.format(answer=answer.strip()))
+    parts.append("Hãy lập đáp án đầy đủ cho bài tập trong ảnh này.")
+    return gemini.generate_json(parts, AnswerKey, prompts.ANSWER_KEY_SYSTEM)
+
+
 def to_data_url(jpeg: bytes) -> str:
     return "data:image/jpeg;base64," + base64.b64encode(jpeg).decode()
 

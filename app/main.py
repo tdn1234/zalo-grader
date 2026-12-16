@@ -133,8 +133,21 @@ class PriceIn(BaseModel):
 
 
 @app.get("/api/stats")
-def get_stats(days: int = 30, kind: str = ""):
-    return stats.compute(min(max(days, 1), db.STATS_DAYS), kind if kind in ("speaking", "grammar") else "")
+def get_stats(days: int = 30, kind: str = "", month: str = ""):
+    """month ("2026-12", giờ Việt Nam) có thì dùng thay cho days."""
+    return _bad_request(stats.compute, min(max(days, 1), db.STATS_DAYS), kind if kind in ("speaking", "grammar") else "", month)
+
+
+class RateIn(BaseModel):
+    usd_vnd: float
+
+
+@app.put("/api/settings/usd-vnd")
+def put_rate(body: RateIn):
+    if not 1000 <= body.usd_vnd <= 1_000_000:
+        raise HTTPException(400, "Tỷ giá không hợp lệ (số đồng cho 1 USD, ví dụ 26000).")
+    db.set_setting("usd_vnd", str(body.usd_vnd))
+    return {"usd_vnd": body.usd_vnd}
 
 
 @app.get("/api/prices")
@@ -181,6 +194,19 @@ def update_class(class_name: str, body: ClassIn):
     return cls
 
 
+class AppendAnswerIn(BaseModel):
+    text: str
+
+
+@app.post("/api/classes/{class_name}/grammar-answer")
+def append_grammar_answer(class_name: str, body: AppendAnswerIn):
+    """Thêm đáp án một bài vào cuối đáp án ngữ pháp của lớp."""
+    cls = _bad_request(db.append_grammar_answer, class_name, body.text)
+    if not cls:
+        raise HTTPException(404, "Không tìm thấy lớp.")
+    return cls
+
+
 @app.delete("/api/classes/{class_name}")
 def delete_class(class_name: str):
     if not _bad_request(db.delete_class, class_name):
@@ -189,12 +215,21 @@ def delete_class(class_name: str):
 
 
 # ---------- chấm bài ----------
+NO_NAME = "khong ten"  # giáo viên chọn "Không tên" ở ô học sinh
+
+
+def _student(s: str | None) -> str | None:
+    """None = không gửi tên, "" = chọn "Không tên", còn lại là tên học sinh."""
+    s = (s or "").strip()
+    return None if not s else "" if db.fold(s) == NO_NAME else s
+
+
 async def _grade(kind: str, file: UploadFile, class_id: str, student: str, force: bool) -> dict:
     data = await _read(file)
     cls = _bad_request(db.get_class_by_name, class_id) if class_id.strip() else None   # class_id = tên lớp
     filename = file.filename or ("video.mp4" if kind == "speaking" else "anh.jpg")
     try:
-        row, cached = await service.grade(kind, data, filename, cls, student, force)
+        row, cached = await service.grade(kind, data, filename, cls, _student(student), force)
     except ValueError as e:
         raise HTTPException(400, str(e))
     except gemini.GeminiError as e:
@@ -238,10 +273,32 @@ def update_result(result_id: int, body: ResultIn):
     row = db.get_result(result_id)
     if not row:
         raise HTTPException(404, "Không tìm thấy kết quả.")
-    db.update_result(result_id, edits=body.edits, student=body.student)
+    db.update_result(result_id, edits=body.edits, student=_student(body.student))
     if body.edits is not None:  # số chỗ giáo viên phải sửa -> thước đo chất lượng trên trang thống kê
         db.stats_set_edits(result_id, *service.edit_metrics(json.loads(row["result"]), body.edits))
     return {"ok": True}
+
+
+class AnswerKeyIn(BaseModel):
+    class_name: str
+    corrections: list[dict] = []   # trạng thái lỗi trên card: [{on, correct}], cùng thứ tự với kết quả chấm
+
+
+@app.post("/api/results/{result_id}/answer-key")
+async def answer_key(result_id: int, body: AnswerKeyIn):
+    """Gọi AI đọc đáp án đầy đủ từ ảnh đã chấm. Chỉ trả về để xem trước, chưa lưu."""
+    row = db.get_result(result_id)
+    if not row:
+        raise HTTPException(404, "Không tìm thấy kết quả (có thể đã quá hạn lưu).")
+    if row["kind"] != "grammar" or not row["image"]:
+        raise HTTPException(400, "Chỉ lưu được đáp án từ bài ngữ pháp có ảnh.")
+    cls = _bad_request(db.get_class_by_name, body.class_name)
+    if not cls:
+        raise HTTPException(404, "Chọn lớp trước khi lưu đáp án.")
+    try:
+        return await service.read_answer_key(row, body.corrections, cls["name"])
+    except gemini.GeminiError as e:
+        raise HTTPException(502, str(e))
 
 
 @app.delete("/api/results/{result_id}")

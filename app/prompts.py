@@ -125,11 +125,39 @@ GRAMMAR_SYSTEM_QWEN = _GRAMMAR_TEMPLATE.replace("<<BOX_SPEC>>", GRAMMAR_BOX_QWEN
 JSON_ONLY = """Chỉ trả về MỘT đối tượng JSON hợp lệ, không markdown, không giải thích thêm, đúng theo JSON Schema sau:
 {schema}"""
 
-GRAMMAR_ANSWER = """ĐÁP ÁN do giáo viên cung cấp (có thể chỉ có một phần của bài):
+# Đọc đáp án đầy đủ từ ảnh bài đã chấm, để giáo viên lưu vào đáp án của lớp (nút "Lưu vào đáp án")
+ANSWER_KEY_SYSTEM = """Bạn là giáo viên tiếng Anh. Ảnh là bài tập đã có học sinh làm và đã được chấm.
+Hãy lập ĐÁP ÁN ĐÚNG, ĐẦY ĐỦ cho mọi câu trong ảnh (cả câu học sinh làm đúng lẫn làm sai) để dùng chấm các học sinh khác.
+
+Trả về JSON:
+- title: tên bài ngắn gọn để nhận ra bài này lần sau (ghi theo tiêu đề, số trang, unit in trên ảnh nếu có;
+  không có thì tả dạng bài, ví dụ "Chia động từ hiện tại đơn"). Tối đa 12 từ. KHÔNG ghi tên học sinh.
+- items: mỗi câu một mục, đúng thứ tự trong ảnh:
+  - section: tên phần như in trên đề (ví dụ "Bài 1", "Exercise 2"), không có thì "".
+  - number: số thứ tự câu (ví dụ "1", "a"), không có thì "".
+  - answer: đáp án đúng, NGẮN GỌN, chỉ phần học sinh cần điền/chọn/viết. Bài nối: ghi cặp nối.
+  - context: vài chữ của đề in sẵn để nhận ra câu (tối đa 6 từ, ví dụ "She ... to school"), không có thì "".
+- skipped: các câu bị che, mờ, cắt mất hoặc không chắc đáp án (ví dụ "Bài 2 câu 3: ảnh mờ"). KHÔNG đoán: câu nào
+  không chắc thì ghi vào đây và KHÔNG đưa vào items. Không có thì [].
+
+Quy tắc:
+- Chữ viết tay của học sinh có thể sai: tự giải theo đề, không chép câu trả lời của học sinh khi chưa kiểm tra.
+- Kết quả chấm giáo viên đã duyệt (nếu có bên dưới) luôn đúng: làm theo."""
+
+ANSWER_KEY_REVIEW = """KẾT QUẢ CHẤM GIÁO VIÊN ĐÃ DUYỆT:
+Câu học sinh làm sai -> đáp án đúng:
+{wrong}
+Câu AI từng bắt lỗi nhưng giáo viên xác nhận học sinh viết ĐÚNG:
+{right}"""
+
+GRAMMAR_ANSWER = """ĐÁP ÁN do giáo viên cung cấp (có thể chỉ có một phần của bài, hoặc gồm NHIỀU BÀI khác nhau):
 ---
 {answer}
 ---
 Cách dùng đáp án:
+- Dòng bắt đầu bằng "###" là tên một bài; các dòng bên dưới là đáp án của riêng bài đó. Có nhiều bài thì tìm bài khớp với
+  đề trong ảnh (theo tên bài và nội dung câu, không chỉ theo số câu) và CHỈ dùng đáp án của bài đó. Không lấy đáp án
+  của bài khác dù trùng số câu.
 - Ghép từng mục trong đáp án với câu tương ứng trong ảnh (theo số thứ tự câu, tên bài hoặc nội dung).
 - Câu nào CÓ trong đáp án: chấm theo đáp án của giáo viên, coi đáp án là đúng, không tự giải lại.
   Trường correct lấy đúng theo đáp án.

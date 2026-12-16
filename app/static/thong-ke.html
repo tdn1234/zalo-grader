@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Thống kê so sánh AI · Chấm bài tiếng Anh</title>
+<title>Thống kê · Chấm bài tiếng Anh</title>
 <style>
   .viz-root {
     --surface-1:#ffffff; --bg:#f6f7f9; --line:#e4e7ec; --grid:#eef0f3;
@@ -48,6 +48,17 @@
   th:first-child, td:first-child, th.l, td.l { text-align:left; }
   th { color:var(--text-secondary); font-weight:600; font-size:12px; }
   .scroll { overflow-x:auto; }
+  #classes th[data-sort] { cursor:pointer; user-select:none; }
+  #classes th[data-sort]:hover { color:var(--text-primary); }
+  tr.cls, #months tbody tr[data-month] { cursor:pointer; }
+  tr.cls:hover td, #months tbody tr[data-month]:hover td { background:#f8fafc; }
+  tr.cls td:first-child { font-weight:600; }
+  tr.stu td { background:#fafbfc; }
+  tr.stu td:first-child { padding-left:30px; }
+  tr.sel td { background:#eef4ff; }
+  tr.total td { font-weight:700; border-top:2px solid var(--line); }
+  .usd { display:block; font-size:11px; font-weight:400; color:var(--text-secondary); }
+  #rate { width:90px; text-align:right; }
   .price input[type=number] { width:90px; text-align:right; }
   .price input.note { width:100%; min-width:220px; }
   #tip { position:fixed; pointer-events:none; background:#1d2939; color:#fff; font-size:12px; padding:6px 9px; border-radius:6px; opacity:0; transition:opacity .1s; z-index:20; max-width:280px; }
@@ -58,17 +69,32 @@
 </head>
 <body class="viz-root">
 <header>
-  <h1>Thống kê so sánh AI</h1>
+  <h1>Thống kê</h1>
   <a href="/">← Về trang chấm bài</a>
 </header>
 <main>
   <div class="filters">
-    <label>Khoảng thời gian:
-      <select id="days"><option value="7">7 ngày</option><option value="30" selected>30 ngày</option><option value="90">90 ngày</option><option value="365">1 năm</option></select></label>
+    <label>Thời gian:
+      <select id="days"><optgroup label="Gần đây"><option value="7">7 ngày</option><option value="30" selected>30 ngày</option><option value="90">90 ngày</option><option value="365">1 năm</option></optgroup><optgroup label="Theo tháng" id="monthOpts"></optgroup></select></label>
     <label>Loại bài:
       <select id="kind"><option value="">Tất cả</option><option value="speaking">Phát âm</option><option value="grammar">Ngữ pháp</option></select></label>
+    <label title="Dùng để đổi chi phí sang tiền Việt">Tỷ giá 1 USD = <input type="number" id="rate" min="1000" step="50"> đ</label>
     <span class="muted" id="info"></span>
   </div>
+
+  <section class="panel">
+    <h2>Theo lớp và học sinh <span class="muted" id="periodLbl"></span></h2>
+    <div class="muted">Bấm vào lớp để xem từng học sinh, bấm tiêu đề cột để sắp xếp. Chấm lại một bài không tăng số bài nhưng thêm lượt gọi AI.
+      Bài lấy từ bộ nhớ không tốn token nên không tính. "Token ra" gồm cả token suy nghĩ.</div>
+    <div class="scroll" style="margin-top:8px"><table id="classes"></table></div>
+    <div class="note-box" id="unpriced" hidden></div>
+  </section>
+
+  <section class="panel">
+    <h2>Theo tháng</h2>
+    <div class="muted">Tháng theo giờ Việt Nam. Bấm vào một tháng để xem chi tiết tháng đó ở mọi bảng trên trang. Số liệu tự xoá sau 1 năm.</div>
+    <div class="scroll" style="margin-top:8px"><table id="months"></table></div>
+  </section>
 
   <section class="panel">
     <h2>Tổng quan theo nhà cung cấp</h2>
@@ -109,9 +135,13 @@ const $ = (s, el = document) => el.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const P = { gemini: 'Gemini', alibaba: 'Alibaba Qwen' };
 const COLOR = p => p === 'alibaba' ? 'var(--series-alibaba)' : 'var(--series-gemini)';
-const KIND = k => k === 'speaking' ? 'phát âm' : 'ngữ pháp';
+const KIND = k => ({ speaking: 'phát âm', answer: 'đọc đáp án' }[k] || 'ngữ pháp');
 const num = (v, d = 0) => v == null ? '—' : Number(v).toLocaleString('vi-VN', { minimumFractionDigits: d, maximumFractionDigits: d });
 const usd = v => v == null ? '—' : v === 0 ? '0 USD' : (v < 0.01 ? v.toFixed(5) : v < 1 ? v.toFixed(4) : v.toFixed(2)) + ' USD';
+let rate = 26000;
+const vnd = v => v == null ? '—' : num(v * rate) + ' đ';
+const money = v => v == null ? '—' : `${vnd(v)}<span class="usd">${usd(v)}</span>`;
+const monthName = m => `Tháng ${+m.slice(5)}/${m.slice(0, 4)}`;
 const pct = v => v == null ? '—' : Math.round(v * 100) + '%';
 function toast(t) { const el = $('#toast'); el.textContent = t; el.classList.add('show'); setTimeout(() => el.classList.remove('show'), 1800); }
 async function api(url, opts) { const r = await fetch(url, opts); const d = await r.json().catch(() => ({})); if (!r.ok) throw new Error(d.detail || 'Lỗi ' + r.status); return d; }
@@ -138,10 +168,67 @@ function bars(el, models, value, fmt) {
   }).join('');
 }
 
+// ---------- theo lớp, học sinh, tháng ----------
+const COLS = [['count', 'Số bài'], ['calls', 'Lượt gọi AI'], ['input', 'Token vào'], ['output', 'Token ra'], ['tokens', 'Tổng token'],
+  ['actual_cost', 'Chi phí thực tế'], ['full_cost', 'Nếu trả phí hết']];
+const cells = d => COLS.map(([k]) => `<td>${!k.endsWith('cost') ? num(d[k]) : d.unpriced && d.unpriced === d.calls ? 'chưa có giá' : money(d[k])}</td>`).join('');
+const heads = sortable => COLS.map(([k, t]) => `<th${sortable ? ` data-sort="${k}"` : ''}>${t}${sortable && sort.key === k ? (sort.desc ? ' ▼' : ' ▲') : ''}</th>`).join('');
+const className = c => c === null ? 'Không rõ (dữ liệu cũ)' : c || 'Không có lớp';
+const studentName = s => s === null ? 'Không rõ (dữ liệu cũ)' : s || 'Không tên';
+let sort = { key: '', desc: true }, openCls = new Set(), last = null;   // key '' = thứ tự tên của server
+
+function renderClasses() {
+  const sorted = rows => sort.key ? [...rows].sort((a, b) => (sort.desc ? -1 : 1) * (a[sort.key] - b[sort.key])) : rows;
+  const s = last, n = COLS.length + 1;
+  $('#classes').innerHTML = `<thead><tr><th data-sort="">Lớp / học sinh</th>${heads(true)}</tr></thead><tbody>` +
+    (s.classes.length ? sorted(s.classes).map(c => {
+      const id = String(c.class_name), on = openCls.has(id);
+      return `<tr class="cls" data-id="${esc(id)}"><td>${on ? '▾' : '▸'} ${esc(className(c.class_name))}</td>${cells(c)}</tr>` +
+        (on ? sorted(c.students).map(x => `<tr class="stu"><td>${esc(studentName(x.student))}</td>${cells(x)}</tr>`).join('') +
+          (c.answers ? `<tr class="stu"><td class="muted">💾 Lưu đáp án</td>${cells(c.answers)}</tr>` : '') : '');
+    }).join('') + `<tr class="total"><td>Tổng cộng</td>${cells(s.total)}</tr>`
+      : `<tr><td colspan="${n}" class="l muted">Chưa có bài nào được chấm trong khoảng này.</td></tr>`) + '</tbody>';
+  const u = $('#unpriced');
+  u.hidden = !s.total.unpriced;
+  u.textContent = `${s.total.unpriced} lượt gọi dùng model chưa có giá nên chưa tính vào tiền. Nhập giá ở "Bảng giá" cuối trang.`;
+}
+$('#classes').onclick = e => {
+  const th = e.target.closest('th[data-sort]'), tr = e.target.closest('tr.cls');
+  if (th) { const k = th.dataset.sort; sort = { key: k, desc: sort.key === k ? !sort.desc : true }; }
+  else if (tr) { const id = tr.dataset.id; openCls.has(id) ? openCls.delete(id) : openCls.add(id); }
+  else return;
+  renderClasses();
+};
+
+function renderMonths(s) {
+  // ô chọn thời gian: giữ lựa chọn hiện tại kể cả khi tháng đó không có bài (vd đổi loại bài)
+  const months = [...new Set([...s.months.map(m => m.month), ...(s.month ? [s.month] : [])])].sort().reverse();
+  const cur = $('#days').value;
+  $('#monthOpts').innerHTML = months.map(m => `<option value="${m}">${monthName(m)}</option>`).join('');
+  $('#days').value = cur;
+  $('#months').innerHTML = `<thead><tr><th>Tháng</th>${heads(false)}</tr></thead><tbody>` +
+    (s.months.length ? s.months.map(m => `<tr data-month="${m.month}" class="${m.month === s.month ? 'sel' : ''}"><td>${monthName(m.month)}</td>${cells(m)}</tr>`).join('')
+      : `<tr><td colspan="${COLS.length + 1}" class="l muted">Chưa có dữ liệu.</td></tr>`) + '</tbody>';
+}
+$('#months').onclick = e => {
+  const tr = e.target.closest('tr[data-month]'); if (!tr) return;
+  $('#days').value = tr.dataset.month; load(); scrollTo({ top: 0, behavior: 'smooth' });
+};
+$('#rate').onchange = async e => {
+  try { await api('/api/settings/usd-vnd', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ usd_vnd: +e.target.value }) }); toast('Đã lưu tỷ giá'); }
+  catch (err) { toast(err.message); }
+  load();
+};
+
 async function load() {
-  const days = $('#days').value, kind = $('#kind').value;
+  const period = $('#days').value, kind = $('#kind').value, month = period.includes('-') ? period : '';
   let s;
-  try { s = await api(`/api/stats?days=${days}&kind=${kind}`); } catch (e) { toast(e.message); return; }
+  try { s = await api(`/api/stats?${month ? 'month=' + month : 'days=' + period}&kind=${kind}`); } catch (e) { toast(e.message); return; }
+  if (period !== $('#days').value || kind !== $('#kind').value) return;   // đã đổi bộ lọc trong lúc chờ
+  last = s; rate = s.usd_vnd;
+  $('#rate').value = rate;
+  $('#periodLbl').textContent = '· ' + (month ? monthName(month) : $('#days').selectedOptions[0].textContent + ' gần đây');
+  renderClasses(); renderMonths(s);
   $('#info').textContent = s.gemini_paid ? '' : 'Gemini: bài chấm bằng key miễn phí có chi phí thực tế = 0, chỉ bài chấm bằng key trả phí dự phòng mới tính tiền.';
   const byP = Object.fromEntries(s.providers.map(p => [p.provider, p]));
   $('#tiles').innerHTML = ['gemini', 'alibaba'].map(p => {
@@ -149,7 +236,7 @@ async function load() {
     if (!d) return `<div class="tile"><div class="k"><i class="sw" style="background:${COLOR(p)}"></i>${P[p]}</div><div class="v">—</div><div class="s">Chưa chấm bài nào trong khoảng này</div></div>`;
     return `<div class="tile"><div class="k"><i class="sw" style="background:${COLOR(p)}"></i>${P[p]}</div>
       <div class="v">${num(d.count)} bài</div>
-      <div class="s">Chi phí thực tế: <b>${usd(d.actual_cost_total)}</b>${p === 'gemini' && !s.gemini_paid ? ` (nếu trả phí: ${usd(d.paid_cost_total)})` : ''}</div>
+      <div class="s">Chi phí thực tế: <b>${vnd(d.actual_cost_total)}</b> · ${usd(d.actual_cost_total)}${p === 'gemini' && !s.gemini_paid ? ` (nếu trả phí: ${vnd(d.paid_cost_total)} · ${usd(d.paid_cost_total)})` : ''}</div>
       <div class="s">Thời gian TB: ${num(d.avg_latency_s, 1)} giây · Nhận xét phải sửa: ${pct(d.message_edited_rate)}</div>
       ${d.unpriced_models.length ? `<div class="s">Chưa có giá: ${d.unpriced_models.map(esc).join(', ')} (nhập ở bảng giá bên dưới)</div>` : ''}</div>`;
   }).join('');
