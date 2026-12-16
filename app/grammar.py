@@ -99,15 +99,23 @@ def _norm(s: str) -> str:
 
 
 def _merge_near(items: list[Correction], width: int, height: int) -> list[Correction]:
-    """Gộp các lỗi giống nhau (cùng đáp án) nằm gần nhau, vd bài chép từ lặp lại trên một dòng,
-    thành một khung to bao hết, chỉ ghi đáp án một lần."""
+    """Gộp các lỗi giống nhau (cùng đáp án) trên CÙNG MỘT DÒNG, vd bài chép từ lặp lại, thành một khung bao hết,
+    chỉ ghi đáp án một lần. Khác dòng hoặc cách nhau quá xa thì khoanh riêng từng chỗ."""
     sx, sy = width / 1000, height / 1000
+    # Ảnh chụp xoay ngang: chữ chạy dọc, khung cao hơn rộng -> dòng chữ theo trục y
+    vertical = sum((c.box_2d[2] - c.box_2d[0]) * sy for c in items) > sum((c.box_2d[3] - c.box_2d[1]) * sx for c in items)
+
+    def span(b: list[int]) -> tuple[float, float, float, float]:
+        """(đầu, cuối) dọc theo dòng chữ, (đầu, cuối) theo bề dày dòng, tính bằng pixel."""
+        x, y = (b[1] * sx, b[3] * sx), (b[0] * sy, b[2] * sy)
+        return (*y, *x) if vertical else (*x, *y)
 
     def near(a: list[int], b: list[int]) -> bool:
-        h = max(a[2] - a[0], b[2] - b[0]) * sy  # chiều cao chữ (pixel)
-        gap_y = max(0, max(a[0], b[0]) - min(a[2], b[2])) * sy
-        gap_x = max(0, max(a[1], b[1]) - min(a[3], b[3])) * sx
-        return gap_y <= h * 0.8 and gap_x <= h * 2.5  # cùng dòng hoặc dòng kề, cách nhau không quá ~2,5 lần cỡ chữ
+        a0, a1, at0, at1 = span(a)
+        b0, b1, bt0, bt1 = span(b)
+        overlap = min(at1, bt1) - max(at0, bt0)
+        size = min(at1 - at0, bt1 - bt0)  # cỡ chữ
+        return overlap >= size * 0.4 and max(a0, b0) - min(a1, b1) <= size * 6
 
     groups: list[list[Correction]] = []
     for c in items:
@@ -136,7 +144,7 @@ def _merge_near(items: list[Correction], width: int, height: int) -> list[Correc
 
 def _clean(result: GrammarResult, size: tuple[int, int] = (1000, 1000)) -> GrammarResult:
     """Bỏ khung lỗi không hợp lệ (kẹp về 0-1000), bỏ "lỗi" mà đáp án giống chữ học sinh,
-    gộp lỗi giống nhau nằm gần nhau. size = (rộng, cao) ảnh để đo khoảng cách."""
+    gộp lỗi giống nhau trên cùng một dòng. size = (rộng, cao) ảnh để đo khoảng cách."""
     ok = []
     for c in result.corrections:
         box = _box(c.box_2d)

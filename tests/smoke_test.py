@@ -103,6 +103,15 @@ def test_grammar_clean_merge_and_match():
     assert any(c.box_2d == [800, 80, 840, 380] and c.type == "box" for c in r.corrections)
     assert len(r.corrections) == 5
 
+    # cùng dòng, cách vài chữ -> gộp; dòng kề -> khoanh riêng
+    G = lambda *bs, size=(1000, 1000): sorted(c.box_2d for c in _clean(GrammarResult(  # noqa: E731
+        task_summary="", message="", corrections=[C(b, "Foder", "Folder") for b in bs]), size).corrections)
+    assert G([100, 100, 130, 200], [104, 320, 134, 420], [145, 100, 175, 200]) == [[100, 100, 134, 420], [145, 100, 175, 200]]
+    # ảnh xoay ngang (chữ chạy dọc): chữ ở 3 chỗ xa nhau không gộp thành khung khổng lồ, 1 dòng dọc thì gộp
+    far = [[190, 555, 270, 600], [185, 265, 600, 310], [600, 750, 665, 781]]
+    assert G(*far, size=(720, 1280)) == sorted(far)
+    assert G([200, 280, 260, 310], [300, 275, 360, 305], size=(720, 1280)) == [[200, 275, 360, 310]]
+
     q = from_qwen(QwenGrammarResult(task_summary="", message="", corrections=[
         QwenCorrection(type="match", bbox_2d=[80, 600, 380, 640], target_bbox_2d=[600, 700, 920, 740], wrong="a",
                        correct="b", reason=""),

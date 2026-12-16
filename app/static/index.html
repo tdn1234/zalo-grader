@@ -181,7 +181,7 @@
   <div class="sticky-top" id="stickyTop">
   <div class="classbar">
     <label class="big">Lớp: <select id="clsSel"></select></label>
-    <label class="big">Học sinh: <input type="text" id="stuInp" placeholder="Chọn học sinh (bắt buộc)" title="Áp dụng cho tất cả bài kéo thả đang có trên trang"></label>
+    <label class="big">Học sinh: <input type="text" id="stuInp" placeholder="Chọn học sinh (bắt buộc)" title="Đổi ở đây thì tất cả bài kéo thả đổi theo. Muốn đổi riêng một bài thì sửa tên trên bài đó."></label>
     <button id="ansToggle">✎ Sửa đáp án</button>
     <button id="clsMgrToggle">👥 Lớp &amp; học sinh <span class="cls-sum" id="clsSumBar" title="Tổng số lớp và học sinh (học sinh học 2 lớp được đếm ở cả hai lớp)"></span></button>
     <span class="muted" id="ansInfo"></span>
@@ -575,7 +575,7 @@ const studentName = card => { const v = $('.student', card).value.trim(); return
 function ensureStudent(cards) {
   const miss = cards.find(c => !$('.student', c).value.trim());
   if (!miss) return true;
-  const el = miss._source === 'upload' ? $('#stuInp') : $('.student', miss);
+  const el = miss._source === 'upload' && !$('#stuInp').value.trim() ? $('#stuInp') : $('.student', miss);
   el.classList.add('need'); el.focus();
   toast(`Chưa chọn học sinh. Chọn tên, hoặc chọn "${NO_NAME}" nếu không muốn ghi tên.`, 3500);
   return false;
@@ -583,13 +583,13 @@ function ensureStudent(cards) {
 
 // ---------- gợi ý tên học sinh khi gõ ----------
 // Ô "Học sinh" ở thanh trên và ô tên trên card kéo thả: gợi ý học sinh MỌI lớp (lớp đang chọn lên đầu, kèm tên lớp);
-// chọn một tên thì lớp tự đổi theo học sinh đó (đáp án nạp lại, mọi card kéo thả đổi theo).
+// chọn một tên thì lớp tự đổi theo học sinh đó (thanh trên: mọi card kéo thả đổi theo; trên card: chỉ card đó).
 // Card thư mục/lịch sử: chỉ gợi ý theo lớp của card (lớp của card cố định).
 const acBox = document.createElement('div');
 acBox.id = 'acBox'; acBox.hidden = true; document.body.append(acBox);
 let acInput = null, acItems = [], acIdx = -1;
 const isStudentInput = el => el && (el.id === 'stuInp' || el.classList?.contains('student'));
-// ô tên đi cùng lớp chung (thanh trên + card kéo thả) -> được tự đổi lớp theo học sinh
+// ô tên ở thanh trên + card kéo thả -> gợi ý mọi lớp, được tự đổi lớp theo học sinh
 const isSharedInput = el => el.id === 'stuInp' || el.closest('.card')?._source === 'upload';
 
 function classForInput(input) {
@@ -634,12 +634,21 @@ function acShow(input) {
 }
 function acHide() { acBox.hidden = true; acItems = []; acIdx = -1; }
 
-// Ô tên dùng chung: chọn lớp theo học sinh (nếu khác lớp đang chọn). Trả về false nếu giáo viên giữ đáp án đang sửa.
-function selectClassOf(cls) {
-  if (!cls || String(cls.id) === lastClass) return true;
+// Chọn lớp theo học sinh: ô tên ở thanh trên -> đổi lớp chung; ô tên trên card -> chỉ đổi lớp của card đó.
+function selectClassOf(cls, input) {
+  const card = input.closest('.card');
+  if (card) {
+    const sel = $('.card-cls', card);
+    if (!cls || sel.value === String(cls.id)) return;
+    sel.value = String(cls.id);
+    card._updSaveAns?.();
+    if ((card._state === 'done' || card._state === 'error')
+      && confirm(`Chấm lại bài này theo đáp án của lớp ${cls.name}?`)) enqueue(card, false);
+    return;
+  }
+  if (!cls || String(cls.id) === lastClass) return;
   saveBeforeSwitch();
   syncClass(cls.id);
-  return true;
 }
 
 async function acChoose(i) {
@@ -664,7 +673,7 @@ async function acChoose(i) {
   input.value = input._acPicked = it.name;
   input.dispatchEvent(new Event('input', { bubbles: true }));   // để đồng bộ các card như khi gõ
   acHide();
-  if (isSharedInput(input)) selectClassOf(it.cls);
+  if (isSharedInput(input)) selectClassOf(it.cls, input);
 }
 
 // Gõ tay đủ tên rồi rời ô / Enter: tên chỉ có ở đúng 1 lớp (và không có ở lớp đang chọn) -> tự chọn lớp đó
@@ -674,9 +683,10 @@ document.addEventListener('change', e => {
   if (input.value === input._acPicked) return;    // tên vừa chọn từ gợi ý: lớp đã xử lý lúc chọn, không đè lựa chọn lớp sau đó
   const f = fold(input.value); if (!f) return;
   const has = c => studentsOf(c).some(n => fold(n) === f);
-  if (curClass() && has(curClass())) return;
+  const cur = classForInput(input);
+  if (cur && has(cur)) return;
   const owners = classes.filter(has);
-  if (owners.length === 1) selectClassOf(owners[0]);
+  if (owners.length === 1) selectClassOf(owners[0], input);
 });
 document.addEventListener('focusin', e => {
   if (!isStudentInput(e.target)) return;
@@ -774,9 +784,8 @@ function syncClass(v) {
   if (graded.length && confirm(`Chấm lại ${graded.length} bài đã chấm theo đáp án của lớp mới?`) && ensureStudent(graded)) graded.forEach(c => enqueue(c, false));
 }
 
-// Đổi tên học sinh ở thanh trên hoặc trên một card kéo thả -> mọi card kéo thả đổi theo
+// Đổi tên học sinh ở thanh trên -> mọi card kéo thả đổi theo. Sửa tên trên một card thì chỉ đổi card đó.
 function syncStudent(v) {
-  $('#stuInp').value = v;
   uploadCards().forEach(c => {
     $('.student', c).value = v;
     c._redraw?.();
@@ -865,7 +874,6 @@ function createCard({ file, kind, name, classId = '', className = '', student = 
     syncClass(e.target.value);
   };
   $('.student', card).oninput = e => {
-    if (card._source === 'upload') { syncStudent(e.target.value); return; }
     card._redraw?.();
     card._saveStudent();
   };
@@ -1151,14 +1159,14 @@ function renderGrammar(card, d) {
       if (it.arrow) placed.push(...lineRects(it.arrow, lw * 3));
     }
 
-    // 2. tên học sinh: chỉ khi còn lỗi được chọn, có tên và đang bật. Chữ to ≈2,5 lần chữ đáp án,
+    // 2. tên học sinh: chỉ khi còn lỗi được chọn, có tên và đang bật. Chữ to ≈2 lần chữ đáp án,
     //    đặt ở chỗ trống gần tâm ảnh nhất, không đè chữ trong ảnh, khung lỗi, chữ đáp án, mũi tên.
     const name = studentName(card);
     if (!clean) $('.name-opt', body).hidden = !name;   // "Không tên": không có gì để ghi lên ảnh
     let label = null, band = 0;
     if (on.length && name && $('.name-on', body).checked) {
       const fsList = items.map(i => i.fs).sort((a, b) => a - b);
-      let nfs = Math.round(Math.min((fsList[fsList.length >> 1] || W / 30) * 2.5, W / 9));   // chỉ có đường nối: lấy cỡ chữ mặc định
+      let nfs = Math.round(Math.min((fsList[fsList.length >> 1] || W / 30) * 2, W / 11));   // chỉ có đường nối: lấy cỡ chữ mặc định
       const lp0 = () => Math.round(nfs * 0.25), lwN = lw;
       ctx.font = `bold ${nfs}px system-ui,"Segoe UI",sans-serif`;
       let ntw = ctx.measureText(name).width;

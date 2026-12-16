@@ -87,7 +87,8 @@ Quy tắc:
 - Chữ học sinh đã tự gạch bỏ (gạch ngang, gạch chéo, tô đen) thì bỏ qua, chỉ chấm chữ viết lại bên cạnh.
 - Trước khi thêm một lỗi, đọc lại chữ học sinh: nếu đọc kỹ thấy học sinh viết đúng đáp án thì KHÔNG phải lỗi.
 - Bài chép từ / luyện viết (một từ chép lại nhiều lần trên cùng dòng): KHÔNG khoanh từng lần chép. Nhiều chỗ
-  sai giống nhau nằm gần nhau (cùng dòng hoặc dòng kề) thì gộp thành MỘT lỗi với một khung to bao hết các chỗ đó.
+  sai giống nhau trên CÙNG MỘT DÒNG thì gộp thành MỘT lỗi với một khung bao hết các chỗ đó. Sai giống nhau nhưng ở
+  dòng khác hoặc phần khác của trang thì mỗi chỗ là MỘT lỗi riêng, khung riêng ôm sát chỗ đó, không gộp khung qua nhiều dòng.
 - Nếu không chắc học sinh viết chữ gì, đừng đánh dấu lỗi đó. Chữ mờ, nhoè, bị che hoặc khó đọc
   (ví dụ đọc ra "cieaning" nhưng có thể là "cleaning"): coi như học sinh viết đúng, KHÔNG bắt lỗi chính tả.
 - Chỉ báo lỗi khi chắc chắn câu trả lời của học sinh sai so với đề.
@@ -112,7 +113,7 @@ GRAMMAR_BOX_QWEN = """   - bbox_2d: [x1, y1, x2, y2] là góc trên-trái và g�
 # Quy tắc khoanh chung cho mọi AI: khung ôm sát đúng chỗ sai, các khung không chồng lên nhau.
 _BOX_RULES = """     Quy tắc khoanh:
      + Khung ôm SÁT nét chữ học sinh viết sai: không lấy phần đề bài in sẵn, số thứ tự câu hay chữ đúng bên cạnh.
-     + Mỗi lỗi một khung riêng (trừ lỗi giống nhau nằm gần nhau thì gộp một khung). Các khung KHÔNG được chồng lên nhau. Hai lỗi nằm sát nhau thì thu nhỏ
+     + Mỗi lỗi một khung riêng (chỉ lỗi giống nhau trên cùng một dòng mới gộp một khung). Các khung KHÔNG được chồng lên nhau. Hai lỗi nằm sát nhau thì thu nhỏ
        từng khung cho vừa đúng từ sai của nó, giữa hai khung vẫn còn khe hở.
      + Học sinh bỏ trống: khoanh đúng chỗ trống (dòng kẻ, ngoặc, ô trống), không lan sang chữ bên cạnh.
      + Trước khi trả về, kiểm tra lại toạ độ từng khung có trùng đúng vị trí chữ sai trong ảnh không."""
