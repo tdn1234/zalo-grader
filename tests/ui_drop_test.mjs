@@ -69,6 +69,8 @@ check('chọn "Không tên" áp dụng cho mọi card, bỏ viền đỏ', (awai
 await page.click('#startBtn');
 await page.waitForFunction(() => document.querySelector('#cards .card .msg'), null, { timeout: 15000 });
 await page.waitForFunction(() => document.querySelector('#cards canvas')?.dataset.layout, null, { timeout: 15000 });
+const meta = await page.$eval('#cards .card:has(canvas) .meta', m => m.textContent);
+check('ghi chú giờ chấm có model và miễn phí / trả phí', /^Chấm lúc .* bằng Gemini mock miễn phí · /.test(meta), meta);
 check('"Không tên": ảnh không ghi tên, ẩn ô tick ghi tên', await page.$eval('#cards .card:has(canvas)', c => c.querySelector('canvas').dataset.nameRect === '' && c.querySelector('.name-opt').hidden));
 check('bấm "Bắt đầu chấm" thì mới gửi chấm', gradeRequests > 0 && await page.$eval('#startBtn', b => b.disabled));
 await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));

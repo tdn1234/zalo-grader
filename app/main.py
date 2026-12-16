@@ -78,6 +78,7 @@ def _response(row: dict, cached: bool) -> dict:
         "usage": json.loads(row["usage"]) if row["usage"] else {},
         "provider": row.get("provider") or "gemini",
     }
+    out["paid"] = service.is_paid(out["provider"], out["usage"])
     if row["image"]:
         out["image"] = grammar.to_data_url(row["image"])
     return out
@@ -257,7 +258,10 @@ class ResultIn(BaseModel):
 
 @app.get("/api/history")
 def history(kind: str = "", class_name: str = "", q: str = "", limit: int = 200):
-    return db.history(kind, class_name, q, min(max(limit, 1), 1000))
+    rows = db.history(kind, class_name, q, min(max(limit, 1), 1000))
+    for r in rows:
+        r["paid"] = service.is_paid(r["provider"], r)
+    return rows
 
 
 @app.get("/api/results/{result_id}")

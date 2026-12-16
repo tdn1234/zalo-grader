@@ -21,6 +21,7 @@
   .tag.p-alibaba { background:#fff4e5; color:#b54708; }
   .tag.p-gemini { background:#eef4ff; color:#2e6bd6; }
   .tag.paid { background:#fff4e5; color:#b54708; font-weight:600; }
+  .tag.free { background:#ecfdf3; color:#067647; }
   .mdl-btn.warn { border-color:#fdb022; color:#b54708; }
   .mdl-btn.bad { border-color:var(--red); color:var(--red); }
   .mdl-pop { position:absolute; right:20px; top:52px; z-index:40; background:#fff; border:1px solid var(--line); border-radius:10px; box-shadow:0 8px 24px rgba(16,24,40,.12); padding:10px 12px; width:min(560px, 95vw); font-size:13px; }
@@ -871,22 +872,26 @@ function createCard({ file, kind, name, classId = '', className = '', student = 
   return card;
 }
 
+const feeTag = paid => paid ? '<span class="tag paid">trả phí</span>' : '<span class="tag free">miễn phí</span>';
+
 function showResult(card, d) {
   card._resultId = d.id;
   if (!$('.student', card).value.trim()) $('.student', card).value = d.student || NO_NAME;
   const pv = d.provider || d.usage?.provider || 'gemini';
-  const mdl = d.usage?.model ? ` · chấm bằng <span class="tag p-${pv}">${pv === 'alibaba' ? 'Alibaba' : 'Gemini'}</span> <b>${esc(d.usage.model)}</b>${d.usage.paid ? ' <span class="tag paid" title="Chấm bằng key Gemini trả phí vì hết lượt miễn phí">trả phí</span>' : ''}` : '';
-  const ans = (d.answer ? `theo đáp án lớp <b>${esc(d.class_name)}</b>` : (d.class_name ? `lớp ${esc(d.class_name)}, chưa có đáp án → AI tự chấm` : 'không dùng đáp án')) + mdl;
+  // giờ chấm + AI, model, miễn phí / trả phí (với bài lấy từ bộ nhớ: của lần chấm gốc)
+  const when = fmtDate(d.created_at) + (d.usage?.model
+    ? ` bằng <span class="tag p-${pv}">${pv === 'alibaba' ? 'Alibaba' : 'Gemini'}</span> <b>${esc(d.usage.model)}</b> ${feeTag(d.paid)}` : '');
+  const ans = d.answer ? `theo đáp án lớp <b>${esc(d.class_name)}</b>` : (d.class_name ? `lớp ${esc(d.class_name)}, chưa có đáp án → AI tự chấm` : 'không dùng đáp án');
   const fb = d.usage?.fallback;
   const note = card._note ? `<br><span class="warn">⚠ ${esc(card._note)}</span>` : '';
   if (fb && card._file && !d.cached) toast('⚠ Alibaba lỗi, bài này đã chuyển sang Gemini chấm. Lý do ghi trên card.', 6000);
   $('.meta', card).innerHTML = card._source === 'inbox'
-    ? `Từ thư mục · chấm lúc ${fmtDate(d.created_at)} · ${ans}${note}`
+    ? `Từ thư mục · chấm lúc ${when} · ${ans}${note}`
     : !card._file
-    ? `Từ lịch sử · chấm lúc ${fmtDate(d.created_at)} · ${ans}`
+    ? `Từ lịch sử · chấm lúc ${when} · ${ans}`
     : d.cached
-    ? `<span class="cached">Đã chấm lúc ${fmtDate(d.created_at)}, lấy từ bộ nhớ (không tốn token)</span> · ${ans}`
-    : `Chấm lúc ${fmtDate(d.created_at)} · ${ans}`;
+    ? `<span class="cached">Đã chấm lúc ${when}, lấy từ bộ nhớ (không tốn token)</span> · ${ans}`
+    : `Chấm lúc ${when} · ${ans}`;
   if (fb) $('.meta', card).insertAdjacentHTML('beforeend', `<br><span class="warn fallback">⚠ Alibaba lỗi nên đã chuyển sang Gemini chấm: ${esc(fb.reason)}</span>`);
   d.kind === 'speaking' ? renderSpeaking(card, d) : renderGrammar(card, d);
   const body = $('.body', card);
@@ -1294,7 +1299,7 @@ async function loadHistory() {
   $('#hBody').innerHTML = rows.map(r => `
     <tr data-id="${r.id}">
       <td>${fmtDate(r.created_at)}</td>
-      <td><span class="tag k-${r.kind}">${r.kind === 'speaking' ? 'Phát âm' : 'Ngữ pháp'}</span>${r.model ? `<br><span class="muted">${esc(r.model)}</span>` : ''}</td>
+      <td><span class="tag k-${r.kind}">${r.kind === 'speaking' ? 'Phát âm' : 'Ngữ pháp'}</span>${r.model ? `<br><span class="muted">${esc(r.model)}</span> ${feeTag(r.paid)}` : ''}</td>
       <td>${esc(r.class_name || '—')}${r.has_answer ? ' ✓' : ''}</td>
       <td>${r.student ? `<b>${esc(r.student)}</b>` : `<span class="muted">${NO_NAME}</span>`}<br><span class="muted">${esc(r.filename)}</span></td>
       <td class="sum" title="${esc(r.summary)}">${esc(r.summary)}</td>

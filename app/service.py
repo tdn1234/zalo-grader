@@ -19,7 +19,7 @@ from zoneinfo import ZoneInfo
 
 from fastapi.concurrency import run_in_threadpool
 
-from . import db, gemini, grammar, qwen, speaking
+from . import db, gemini, grammar, qwen, speaking, stats
 
 log = logging.getLogger("service")
 VN_TZ = ZoneInfo("Asia/Ho_Chi_Minh")
@@ -182,6 +182,11 @@ async def grade(kind: str, data: bytes, filename: str, cls: dict | None, student
                          filename=filename, result=result.model_dump(), usage=usage, image=image,
                          provider=provider, latency_ms=latency_ms)
     return row, False
+
+
+def is_paid(provider: str, usage: dict) -> bool:
+    """Bài này chấm bằng AI trả phí? Alibaba luôn trả phí; Gemini tuỳ key đã dùng (usage.paid) hoặc GEMINI_PAID=1."""
+    return provider == qwen.PROVIDER or bool(usage.get("paid")) or stats.GEMINI_PAID
 
 
 async def read_answer_key(row: dict, edits: list[dict], class_name: str) -> dict:

@@ -957,6 +957,19 @@ def test_no_name_student():
     assert client.get(f"/api/results/{r['id']}").json()["student"] == ""
 
 
+def test_paid_label():
+    from app import service, stats
+
+    r = client.post("/api/grammar", files={"file": ("phi.jpg", _img((252, 240, 246)), "image/jpeg")}).json()
+    assert r["paid"] is False and client.get("/api/history?q=phi.jpg").json()[0]["paid"] is False
+    assert service.is_paid("gemini", {"paid": True}) and service.is_paid("alibaba", {}) and not service.is_paid("gemini", {})
+    old, stats.GEMINI_PAID = stats.GEMINI_PAID, True    # key chính cũng trả phí
+    try:
+        assert client.get(f"/api/results/{r['id']}").json()["paid"] is True
+    finally:
+        stats.GEMINI_PAID = old
+
+
 def test_answer_key():
     from app.grammar import AnswerItem, AnswerKey, format_answer_key
 
