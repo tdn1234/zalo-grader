@@ -617,6 +617,7 @@ def _qwen_env(behaviour: dict):
             return "Đây là kết quả: không phải JSON", usage
         code, body_code = (act, "") if isinstance(act, int) else {"free": (403, "AllocationQuota.FreeTierOnly"),
                                                                    "arrear": (400, "Arrearage"),
+                                                                   "unbought": (403, "AccessDenied.Unpurchased"),
                                                                    "throttle": (429, "Throttling.RateQuota")}[act]
         resp = httpx.Response(code, request=httpx.Request("POST", "https://x/chat/completions"))
         raise openai.APIStatusError(f"Error code: {code}", response=resp,
@@ -653,6 +654,13 @@ def test_qwen_rotation_and_errors():
             q.generate_json("grammar", [], QwenGrammarResult, "sys"); raise AssertionError("phải lỗi")
         except gemini.GeminiError as e:
             assert e.code == 402 and "hết tiền" in str(e) and calls == ["q-a"]
+
+        # chưa kích hoạt Model Studio: báo ngay, có hướng dẫn
+        q, calls = _qwen_env({"q-a": ["unbought"], "q-b": ["ok"], "q-c": ["ok"]})
+        try:
+            q.generate_json("grammar", [], QwenGrammarResult, "sys"); raise AssertionError("phải lỗi")
+        except gemini.GeminiError as e:
+            assert e.code == 403 and "kích hoạt" in str(e) and calls == ["q-a"]
 
         # key sai: báo ngay
         q, calls = _qwen_env({"q-a": [401], "q-b": ["ok"], "q-c": ["ok"]})
@@ -713,6 +721,161 @@ def test_provider_switch_cache_and_stats():
     finally:
         service.set_provider("gemini")
         os.environ.pop("ENABLE_ALIBABA", None)
+
+
+def test_qwen_waits_on_rate_limit():
+    from app import gemini, qwen
+    from app.speaking import SpeakingResult
+
+    real = qwen._stream, dict(qwen.MODELS), qwen.time.sleep, qwen.parse_json
+    qwen.MODELS["speaking"] = ["q-o"]
+    qwen.parse_json = lambda text, schema: "ok"
+    try:
+        # chỉ có 1 model: 429 thì chờ rồi thử lại, không khoá model làm các bài khác lỗi theo
+        q, calls = _qwen_env({"q-o": ["throttle", "throttle", "ok"]})
+        assert q.generate_json("speaking", [], SpeakingResult, "sys")[1]["model"] == "q-o"
+        assert calls == ["q-o"] * 3 and not q._state
+        # vẫn 429 sau khi đã chờ: mới khoá model và báo lỗi
+        q, calls = _qwen_env({"q-o": ["throttle"]})
+        try:
+            q.generate_json("speaking", [], SpeakingResult, "sys"); raise AssertionError("phải lỗi")
+        except gemini.GeminiError as e:
+            assert e.code == 429 and e.retry_at and calls == ["q-o"] * 3 and q._state["q-o"]["status"] == "rate"
+    finally:
+        qwen._stream, qwen.time.sleep, qwen.parse_json = real[0], real[2], real[3]
+        qwen.MODELS.clear(); qwen.MODELS.update(real[1])
+        qwen._state.clear()
+
+
+def test_qwen_connection_lost_without_httpx():
+    # image Docker thật chỉ có httpx2 (requirements-dev mới cài httpx): không được phụ thuộc httpx
+    from app import gemini, qwen
+    from app.speaking import SpeakingResult
+
+    real = qwen._stream, dict(qwen.MODELS), qwen.time.sleep, sys.modules.get("httpx")
+    sys.modules["httpx"] = None   # import httpx -> ImportError
+    try:
+        errs = qwen._transport_errors()
+        assert errs, "không tìm thấy thư viện HTTP của openai SDK"
+
+        def lost(model, messages):
+            raise errs[0]("mất kết nối giữa chừng")
+        qwen.MODELS["speaking"], qwen._stream, qwen.time.sleep = ["q-o"], lost, lambda s: None
+        try:
+            qwen.generate_json("speaking", [], SpeakingResult, "sys"); raise AssertionError("phải lỗi")
+        except gemini.GeminiError as e:
+            assert e.code == 429 and qwen._state["q-o"]["status"] == "server"
+    finally:
+        sys.modules.pop("httpx")
+        if real[3]:
+            sys.modules["httpx"] = real[3]
+        qwen._stream, qwen.time.sleep = real[0], real[2]
+        qwen.MODELS.clear(); qwen.MODELS.update(real[1])
+        qwen._state.clear()
+
+
+def test_mix_video_alibaba_and_fallback():
+    import asyncio
+
+    from app import gemini, qwen, service, speaking
+
+    # mặc định: có key Alibaba -> video chấm bằng Alibaba; không có -> như cũ
+    assert service.default_choice() == "gemini"
+    os.environ["DASHSCOPE_API_KEY"] = "test"
+    assert service.default_choice() == "mix"
+    os.environ.pop("DASHSCOPE_API_KEY")
+
+    real = speaking.grade
+    video = make_video(700)
+    post = lambda **d: client.post("/api/speaking", files={"file": ("mix.mp4", video, "video/mp4")}, data=d)  # noqa: E731
+    broken = {"alibaba": gemini.GeminiError("Tài khoản Alibaba hết tiền (Arrearage).", 402)}
+    calls = []
+
+    def fake(data, filename, answer="", provider="gemini"):
+        calls.append(provider)
+        if provider in broken:
+            raise broken[provider]
+        return real(data, filename, answer, provider)
+    try:
+        assert client.put("/api/settings/provider", json={"provider": "mix"}).json()["current"] == "mix"
+        assert service.get_provider("speaking") == "alibaba" and service.get_provider("grammar") == "gemini"
+        s = client.get("/api/models").json()
+        assert s["provider"] == "gemini" and [m["model"] for m in s["video_models"]] == qwen.MODELS["speaking"]
+
+        # Alibaba lỗi -> Gemini chấm, có ghi lý do (cả khi mở lại từ lịch sử)
+        speaking.grade = fake
+        d = post().json()
+        assert calls == ["alibaba", "gemini"] and d["provider"] == "gemini" and d["cached"] is False
+        assert d["usage"]["fallback"]["from"] == "alibaba" and "hết tiền" in d["usage"]["fallback"]["reason"]
+        assert "fallback" in client.get(f"/api/results/{d['id']}").json()["usage"]
+        # gửi lại khi Alibaba vẫn lỗi: thử Alibaba, lấy kết quả Gemini đã lưu, không gọi Gemini lần nữa
+        calls.clear()
+        d2 = post().json()
+        assert calls == ["alibaba"] and d2["cached"] and d2["id"] == d["id"] and d2["usage"]["fallback"]
+        # Alibaba dùng lại được -> chấm bằng Alibaba, không còn cảnh báo
+        ali_err = broken.pop("alibaba")
+        d3 = post().json()
+        assert d3["provider"] == "alibaba" and not d3["cached"] and "fallback" not in d3["usage"]
+        # cả hai cùng lỗi: báo lỗi nêu cả hai, hẹn giờ theo Gemini
+        at = time.time() + 3600
+        broken.update(alibaba=ali_err, gemini=gemini.GeminiError("Hết lượt Gemini.", 429, at))
+        r = post(force="1")
+        assert r.status_code == 502 and "hết tiền" in r.json()["detail"] and "Hết lượt Gemini" in r.json()["detail"]
+        assert service._both_failed(ali_err, broken["gemini"]).retry_at == at
+        # file hỏng: lỗi của file, không chuyển AI
+        speaking.grade = real
+        assert client.post("/api/speaking", files={"file": ("x.mp4", b"hong", "video/mp4")}).status_code == 400
+        assert asyncio.run(asyncio.sleep(0)) is None and service._active == {"free": 0, "paid": 0}
+        for x in (d, d3):
+            client.delete(f"/api/results/{x['id']}")
+    finally:
+        speaking.grade = real
+        service.set_provider("gemini")
+
+
+def test_concurrency_lanes():
+    import asyncio
+
+    from app import gemini, service
+
+    async def run(lane_of, n, on_start=None):
+        peak = {"free": 0, "paid": 0}
+
+        async def job(i):
+            async with service._slot(lane_of):
+                for k in peak:
+                    peak[k] = max(peak[k], service._active[k])
+                if on_start:
+                    on_start(i)
+                await asyncio.sleep(0.01)
+        await asyncio.wait_for(asyncio.gather(*(job(i) for i in range(n))), 10)
+        assert service._active == {"free": 0, "paid": 0} and not service._waiters
+        return peak
+
+    assert service.LIMITS == {"free": 2, "paid": 6}
+    assert asyncio.run(run(lambda: "free", 12)) == {"free": 2, "paid": 0}
+    assert asyncio.run(run(lambda: "paid", 20)) == {"free": 0, "paid": 6}
+    # đang chờ ở làn miễn phí mà hết lượt miễn phí -> các bài còn lại sang làn trả phí
+    lane = {"v": "free"}
+    assert asyncio.run(run(lambda: lane["v"], 12, lambda i: i == 1 and lane.update(v="paid"))) == {"free": 2, "paid": 6}
+
+    assert service._lane("alibaba") == "paid" and service._lane("gemini") == "free"
+    real = gemini.PAID_KEY, gemini.allow_paid, gemini.PAID_DAILY_LIMIT
+    try:
+        gemini.PAID_KEY, gemini.allow_paid = "k", True
+        assert service._lane("gemini") == "free"                    # còn lượt miễn phí
+        for m in gemini.MODELS:
+            gemini._mark(m, "day", time.time() + 60, "x")
+        assert service._lane("gemini") == "paid"
+        # giữ chỗ: nhiều bài cùng lúc không vượt giới hạn bài trả phí trong ngày
+        gemini.PAID_DAILY_LIMIT = gemini.paid_used_today() + 2
+        assert gemini._reserve_paid() and gemini._reserve_paid() and not gemini._reserve_paid()
+        gemini._release_paid(); gemini._release_paid()
+        gemini.allow_paid = False
+        assert service._lane("gemini") == "free"
+    finally:
+        gemini.PAID_KEY, gemini.allow_paid, gemini.PAID_DAILY_LIMIT = real
+        gemini._state.clear()
 
 
 def test_db_migration_old_results_table():

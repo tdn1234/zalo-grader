@@ -132,6 +132,8 @@
   button.done-btn:hover { background:var(--ok); color:#fff; }
   #ansToggle { background:#f0fdf9; border-color:#15b79e; color:#107569; font-weight:600; }
   #ansToggle:hover { background:#ccfbef; }
+  #ansToggle.has-ans { background:#fef3f2; border-color:#d92d20; color:#b42318; }   /* lớp đang chọn đã có đáp án */
+  #ansToggle.has-ans:hover { background:#fee4e2; }
   #clsMgrToggle { background:#eef4ff; border-color:#6172f3; color:#3538cd; font-weight:600; }
   #clsMgrToggle:hover { background:#e0eaff; }
   .spinner { color:var(--muted); }
@@ -157,7 +159,7 @@
 <body>
 <header>
   <h1>Chấm bài tiếng Anh</h1>
-  <label class="prov" title="AI dùng để chấm cả bài kéo thả lẫn thư mục theo dõi. Mở lại app luôn về Gemini miễn phí.">AI:
+  <label class="prov" title="AI dùng để chấm cả bài kéo thả lẫn thư mục theo dõi. Khởi động lại app thì về lựa chọn mặc định.">AI:
     <select id="provSel"><option value="gemini">Gemini (chỉ miễn phí)</option></select></label>
   <a href="/thong-ke.html" class="nav-link">Thống kê so sánh</a>
   <span class="status" id="status"></span>
@@ -250,7 +252,9 @@
 <script>
 const $ = (s, el=document) => el.querySelector(s);
 const $$ = (s, el=document) => [...el.querySelectorAll(s)];
-const CONCURRENCY = 2;
+// Số bài gửi lên cùng lúc; server mới là nơi giới hạn thật (MAX_CONCURRENCY, MAX_CONCURRENCY_PAID).
+// Không tăng quá 5: Chrome chỉ mở 6 kết nối tới một máy chủ, phải chừa chỗ để lưu đáp án, tải trạng thái...
+const CONCURRENCY = 5;
 const queue = [];
 let running = 0, total = 0, done = 0;
 let sessionTokens = { input: 0, output: 0, thinking: 0, total: 0 };
@@ -388,9 +392,10 @@ function fillAnswerPanel() {
 
 function updateAnsInfo() {
   const c = curClass();
+  $('#ansToggle').classList.toggle('has-ans', !!c && !!(c.speaking_answer.trim() || c.grammar_answer.trim()));
   $('#ansInfo').textContent = c
     ? `Đáp án: video ${c.speaking_answer.trim() ? '✓ có' : '— chưa có'} · ngữ pháp ${c.grammar_answer.trim() ? '✓ có' : '— chưa có'}`
-    : 'Không chọn lớp: Gemini tự chấm, không dùng đáp án';
+    : 'Không chọn lớp: AI tự chấm, không dùng đáp án';
 }
 
 // ---------- đáp án: tự lưu + hoàn tác ----------
@@ -830,8 +835,10 @@ function showResult(card, d) {
   if (d.student && !$('.student', card).value) $('.student', card).value = d.student;
   const pv = d.provider || d.usage?.provider || 'gemini';
   const mdl = d.usage?.model ? ` · chấm bằng <span class="tag p-${pv}">${pv === 'alibaba' ? 'Alibaba' : 'Gemini'}</span> <b>${esc(d.usage.model)}</b>${d.usage.paid ? ' <span class="tag paid" title="Chấm bằng key Gemini trả phí vì hết lượt miễn phí">trả phí</span>' : ''}` : '';
-  const ans = (d.answer ? `theo đáp án lớp <b>${esc(d.class_name)}</b>` : (d.class_name ? `lớp ${esc(d.class_name)}, chưa có đáp án → Gemini tự chấm` : 'không dùng đáp án')) + mdl;
+  const ans = (d.answer ? `theo đáp án lớp <b>${esc(d.class_name)}</b>` : (d.class_name ? `lớp ${esc(d.class_name)}, chưa có đáp án → AI tự chấm` : 'không dùng đáp án')) + mdl;
+  const fb = d.usage?.fallback;
   const note = card._note ? `<br><span class="warn">⚠ ${esc(card._note)}</span>` : '';
+  if (fb && card._file && !d.cached) toast('⚠ Alibaba lỗi, bài này đã chuyển sang Gemini chấm. Lý do ghi trên card.', 6000);
   $('.meta', card).innerHTML = card._source === 'inbox'
     ? `Từ thư mục · chấm lúc ${fmtDate(d.created_at)} · ${ans}${note}`
     : !card._file
@@ -839,6 +846,7 @@ function showResult(card, d) {
     : d.cached
     ? `<span class="cached">Đã chấm lúc ${fmtDate(d.created_at)}, lấy từ bộ nhớ (không tốn token)</span> · ${ans}`
     : `Chấm lúc ${fmtDate(d.created_at)} · ${ans}`;
+  if (fb) $('.meta', card).insertAdjacentHTML('beforeend', `<br><span class="warn fallback">⚠ Alibaba lỗi nên đã chuyển sang Gemini chấm: ${esc(fb.reason)}</span>`);
   d.kind === 'speaking' ? renderSpeaking(card, d) : renderGrammar(card, d);
   const body = $('.body', card);
   if (d.answer) {
@@ -878,7 +886,7 @@ function renderSpeaking(card, d) {
   const audio = src ? `<div class="row" style="margin-top:0"><audio controls preload="none" src="${src}"></audio></div>` : '';
   body.innerHTML = `
     ${audio}
-    <p class="muted" style="margin:8px 0 4px">Gemini nghe được: “${esc(d.transcript)}”</p>
+    <p class="muted" style="margin:8px 0 4px">AI nghe được: “${esc(d.transcript)}”</p>
     ${(endings || prons) ? `<ul class="issues">${endings}${prons}</ul>` : '<p class="muted">Không phát hiện lỗi đáng kể.</p>'}`;
   const save = editSaver(card);
   body.append(messageBlock(d.edits?.message ?? d.message, message => save({ message })));
@@ -1302,10 +1310,13 @@ async function loadModels() {
   const btn = $('#mdlBtn');
   const first = s.models.find(m => m.status === 'ready');
   const ali = s.provider === 'alibaba';
+  const vids = s.video_models || [];   // chọn "Video: Alibaba · Ảnh: Gemini"
+  const vidBad = vids.length > 0 && !vids.some(m => m.status === 'ready');
   btn.textContent = s.mock ? `Model: giả lập${ali ? ' (Alibaba)' : ''} ▾` : ready ? `Model: ${first.model} · ${ready}/${s.models.length} sẵn sàng ▾`
     : s.paid?.enabled && s.paid.used_today < s.paid.limit ? 'Hết lượt miễn phí · đang dùng key trả phí ▾' : 'Hết lượt tất cả model ▾';
+  if (vids.length) btn.textContent = `Video: ${vidBad ? 'Alibaba đang lỗi → Gemini' : vids.find(m => m.status === 'ready').model} · Ảnh: ${btn.textContent.replace(/^Model: /, '')}`;
   btn.classList.toggle('bad', !s.mock && !ready);
-  btn.classList.toggle('warn', !s.mock && ready > 0 && ready < s.models.length);
+  btn.classList.toggle('warn', !s.mock && ready > 0 && (ready < s.models.length || vidBad));
   const label = m => ({
     ready: '<span class="ready">Sẵn sàng</span>',
     minute: `<span class="wait">Hết lượt theo phút, đến ${hhmm(m.until)}</span>`,
@@ -1317,9 +1328,12 @@ async function loadModels() {
   }[m.status] || m.status);
   const kindLabel = m => m.kind ? `<span class="muted"> · ${m.kind === 'speaking' ? 'phát âm' : 'ngữ pháp'}</span>` : '';
   const intro = ali
-    ? 'Alibaba Qwen (trả phí). Model cùng loại hết lượt hoặc lỗi thì thử model tiếp theo; không tự chuyển sang Gemini.'
+    ? 'Alibaba Qwen (trả phí). Model cùng loại hết lượt hoặc lỗi thì thử model tiếp theo, không được nữa thì chuyển sang Gemini.'
     : `Thứ tự thử: trên xuống dưới. Model hết lượt thì tự chuyển sang model tiếp theo. Hạn mức ngày đặt lại lúc ${hhmm(s.reset_at)}.`;
-  $('#mdlPop').innerHTML = `<div class="muted" style="margin-bottom:6px">${intro}</div>
+  const vidBlock = vids.length ? `<div class="muted" style="margin-bottom:6px">Chấm video: Alibaba Qwen (trả phí). Lỗi thì tự chuyển sang Gemini và báo trên card.</div>
+    <table><tbody>${vids.map(m => `<tr title="${esc(m.error)}"><td>${esc(m.model)}</td><td>${label(m)}</td><td>${m.ok_today} ok${m.fail_today ? ` · ${m.fail_today} lỗi` : ''}</td></tr>`).join('')}</tbody></table>
+    <div class="muted" style="margin:10px 0 6px">Chấm ảnh: Gemini</div>` : '';
+  $('#mdlPop').innerHTML = `${vidBlock}<div class="muted" style="margin-bottom:6px">${intro}</div>
     <table><thead><tr><th>Model</th><th>Trạng thái</th><th>Hôm nay</th></tr></thead><tbody>
     ${s.models.map(m => `<tr title="${esc(m.error)}"><td>${esc(m.model)}${kindLabel(m)}</td><td>${label(m)}</td><td>${m.ok_today} ok${m.fail_today ? ` · ${m.fail_today} lỗi` : ''}</td></tr>`).join('')}
     </tbody></table>${paidBlock(s.paid, label)}`;
@@ -1329,7 +1343,7 @@ function paidBlock(p, label) {
   if (!p) return '';
   if (!p.configured) return '<div class="muted" style="margin-top:8px">Chưa có key trả phí dự phòng (GEMINI_API_KEY_PAID trong .env).</div>';
   const head = p.enabled ? `Key trả phí: dùng khi hết lượt miễn phí · hôm nay ${p.used_today}/${p.limit} bài`
-    : `Key trả phí: đang tắt (chọn "miễn phí → trả phí khi hết lượt" ở ô AI để bật) · hôm nay ${p.used_today}/${p.limit} bài`;
+    : `Key trả phí: đang tắt vì ô AI chọn "chỉ miễn phí" · hôm nay ${p.used_today}/${p.limit} bài`;
   return `<div style="margin-top:10px"><span class="tag paid">trả phí</span> <span class="muted">${head}</span></div>
     <table><tbody>${p.models.map(m => `<tr title="${esc(m.error)}"><td>${esc(m.model)}</td><td>${label(m)}</td><td>${m.ok_today} ok${m.fail_today ? ` · ${m.fail_today} lỗi` : ''}</td></tr>`).join('')}</tbody></table>`;
 }
@@ -1340,12 +1354,13 @@ async function loadProviders() {
   const sel = $('#provSel');
   sel.innerHTML = s.providers.map(p => `<option value="${p.id}" ${p.available ? '' : 'disabled'} title="${esc(p.reason)}">${esc(p.name)}${p.available ? '' : ' · chưa có key'}</option>`).join('');
   sel.value = s.current;
-  sel.classList.toggle('paid', s.current === 'alibaba');
+  sel.classList.toggle('paid', ['alibaba', 'mix'].includes(s.current));
 }
 $('#provSel').onchange = async e => {
   try {
     const s = await api('/api/settings/provider', sendJson('PUT', { provider: e.target.value }));
-    toast({ gemini: 'Đã chuyển sang Gemini (chỉ miễn phí): hết lượt thì chờ có lượt lại',
+    toast({ mix: 'Video chấm bằng Alibaba Qwen (trả phí), ảnh chấm bằng Gemini',
+      gemini: 'Đã chuyển sang Gemini (chỉ miễn phí): hết lượt thì chờ có lượt lại',
       'gemini-auto': 'Đã chuyển sang Gemini: miễn phí trước, hết lượt thì dùng key trả phí',
       alibaba: 'Đã chuyển sang Alibaba Qwen (trả phí theo lượng dùng)' }[s.current] || 'Đã đổi AI', 2500);
   } catch (err) { toast(err.message, 4000); }

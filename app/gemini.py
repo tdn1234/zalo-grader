@@ -37,7 +37,7 @@ MODELS = _models_from_env()
 MODEL = MODELS[0]
 MOCK = os.getenv("MOCK_GEMINI", "0") == "1"
 # Key trả phí dự phòng (project riêng đã bật billing): chỉ dùng khi tất cả model miễn phí hết lượt / không dùng được,
-# và chỉ khi giáo viên chọn "Gemini (miễn phí → trả phí khi hết lượt)" (service đặt allow_paid).
+# và chỉ khi giáo viên không chọn "Gemini (chỉ miễn phí)" (service đặt allow_paid).
 PAID_KEY = os.getenv("GEMINI_API_KEY_PAID", "").strip()
 PAID_MODELS = [m.strip() for m in os.getenv("GEMINI_PAID_MODELS", "gemini-3.8-flash").split(",") if m.strip()]
 PAID_DAILY_LIMIT = int(os.getenv("GEMINI_PAID_DAILY_LIMIT", "50"))  # số bài trả phí tối đa mỗi ngày (giờ Thái Bình Dương)
@@ -49,6 +49,8 @@ SERVER_COOLDOWN = 30
 
 _clients: dict[bool, object] = {}  # paid -> client
 _lock = threading.Lock()
+_paid_lock = threading.Lock()
+_paid_inflight = 0  # bài trả phí đang gọi dở: giữ chỗ để nhiều bài cùng lúc không vượt PAID_DAILY_LIMIT
 _state: dict[str, dict] = {}  # model -> {"status": minute|day|server|unavailable, "until": epoch, "error": str}
 
 
@@ -80,6 +82,34 @@ def _get_client(paid: bool = False):
 def paid_used_today() -> int:
     """Số bài đã chấm thành công bằng key trả phí hôm nay."""
     return sum(v.get("ok", 0) for m, v in db.model_usage_get(quota_day()).items() if m.endswith(PAID_TAG))
+
+
+def will_use_paid() -> bool:
+    """Bài tiếp theo sẽ chấm bằng key trả phí (mọi model miễn phí đang hết lượt và còn lượt trả phí)."""
+    if not (allow_paid and PAID_KEY):
+        return False
+    now = time.time()
+    with _lock:
+        if any(_available(m, now) for m in MODELS):
+            return False
+    return paid_used_today() < PAID_DAILY_LIMIT
+
+
+def _reserve_paid() -> int:
+    """Giữ chỗ một bài trả phí. Trả về số thứ tự bài hôm nay, 0 nếu đã đủ PAID_DAILY_LIMIT."""
+    global _paid_inflight
+    with _paid_lock:
+        n = paid_used_today() + _paid_inflight + 1
+        if n > PAID_DAILY_LIMIT:
+            return 0
+        _paid_inflight += 1
+        return n
+
+
+def _release_paid() -> None:
+    global _paid_inflight
+    with _paid_lock:
+        _paid_inflight -= 1
 
 
 def quota_day() -> str:
@@ -216,10 +246,12 @@ def generate_json(parts: list, schema: type[BaseModel], system: str) -> tuple[Ba
         return got
     note = ""
     if allow_paid and PAID_KEY:
-        used = paid_used_today()
-        if used < PAID_DAILY_LIMIT:
-            log.warning("Hết lượt miễn phí, chấm bằng key trả phí (%d/%d bài hôm nay)", used + 1, PAID_DAILY_LIMIT)
-            got = _try_models(PAID_MODELS, parts, config, schema, day, paid=True)
+        if n := _reserve_paid():
+            log.warning("Hết lượt miễn phí, chấm bằng key trả phí (%d/%d bài hôm nay)", n, PAID_DAILY_LIMIT)
+            try:
+                got = _try_models(PAID_MODELS, parts, config, schema, day, paid=True)
+            finally:
+                _release_paid()
             if got:
                 return got
         else:

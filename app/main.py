@@ -111,9 +111,12 @@ def _iso(epoch: float | None) -> str | None:
 @app.get("/api/models")
 def models(provider: str = ""):
     """Trạng thái model của AI đang chọn: sẵn sàng / hết lượt đến mấy giờ / không dùng được, số lần gọi hôm nay."""
+    mix = not provider and service.get_choice() == service.MIX
     provider = provider or service.get_provider()
     s = qwen.models_status() if provider == qwen.PROVIDER else gemini.models_status()
-    for m in s["models"] + (s.get("paid") or {}).get("models", []):
+    # lựa chọn "Video: Alibaba · Ảnh: Gemini": kèm thêm model Qwen chấm video
+    s["video_models"] = [m for m in qwen.models_status()["models"] if m["kind"] == "speaking"] if mix else []
+    for m in s["models"] + s["video_models"] + (s.get("paid") or {}).get("models", []):
         m["until"] = _iso(m["until"])
     s["reset_at"] = _iso(s.get("reset_at"))
     s["provider"] = provider

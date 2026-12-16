@@ -122,6 +122,33 @@ await page.selectOption('#clsSel', '');
 await page.waitForFunction(() => document.querySelectorAll('#cards .card .msg').length === 3 && !document.querySelector('#cards .spinner'), null, { timeout: 15000 });
 check('đổi lớp khi đã chấm: hỏi rồi chấm lại', /Chấm lại 3 bài/.test(asked) && gradeRequests === before + 3, asked);
 
+// ---- nút "Sửa đáp án" đỏ khi lớp đang chọn có đáp án ----
+{
+  const [a, b] = [clsVal, clsVal2];
+  const put = (c, s, g) => page.request.put(`${BASE}/api/classes/${encodeURIComponent(c)}`, { data: { speaking_answer: s, grammar_answer: g } });
+  await put(a, '', ''); await put(b, '', '1. goes');
+  await page.evaluate(() => loadClasses());
+  await page.click('#clear');
+  const red = () => page.$eval('#ansToggle', x => x.classList.contains('has-ans'));
+  await page.selectOption('#clsSel', b); const r1 = await red();
+  await page.selectOption('#clsSel', a); const r2 = await red();
+  await page.selectOption('#clsSel', b); const r3 = await red();
+  await page.selectOption('#clsSel', ''); const r4 = await red();
+  check('nút Sửa đáp án đổi màu đúng khi đổi lớp', r1 && !r2 && r3 && !r4, [r1, r2, r3, r4].join('|'));
+  await page.selectOption('#clsSel', a);
+  await page.click('#ansToggle');
+  await page.fill('#ansSpeaking', 'This is my pen.');
+  await page.selectOption('#clsSel', b); await page.selectOption('#clsSel', ''); await page.waitForTimeout(500);
+  const r5 = await red();
+  await page.selectOption('#clsSel', a); const r6 = await red();
+  await page.fill('#ansSpeaking', ''); await page.waitForTimeout(1500);
+  check('nhập / xoá đáp án thì nút đổi màu theo', !r5 && r6 && !(await red()), [r5, r6, await red()].join('|'));
+  await page.click('#ansClose');
+  await put(b, '', '');
+  await page.evaluate(() => loadClasses());
+  await page.selectOption('#clsSel', '');
+}
+
 // ---- ghi tên học sinh lên ảnh, không đè lên chữ ----
 async function makeImage(fill) {
   const b64 = await page.evaluate(fill => {

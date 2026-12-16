@@ -4,13 +4,15 @@
 - Qwen-Omni chỉ hỗ trợ trả kết quả dạng streaming nên luôn gọi stream=True.
 - Không dựa vào structured output (tài liệu không thống nhất cho model audio/ảnh): dặn trả JSON theo schema,
   tự kiểm tra bằng pydantic, sai thì nhắc lại 1 lần.
-- Model lỗi/hết lượt thì thử model Qwen tiếp theo cùng loại. KHÔNG tự chuyển sang Gemini
-  (giáo viên đã chủ động chọn Alibaba).
+- Model lỗi/hết lượt thì thử model Qwen tiếp theo cùng loại. Không model nào chấm được thì ném GeminiError,
+  service.grade() chuyển sang Gemini và báo cho giáo viên.
 """
 import base64
+import importlib
 import json
 import logging
 import os
+import random
 import re
 import threading
 import time
@@ -35,6 +37,7 @@ MODELS = {
     "grammar": _list("QWEN_GRAMMAR_MODELS", "qwen3-vl-plus,qwen3-vl-flash"),
 }
 RATE_COOLDOWN = 60
+RATE_WAITS = (2, 5)  # giây chờ trước khi thử lại khi bị 429 mà không còn model cùng loại nào khác
 SERVER_COOLDOWN = 30
 
 _client = None
@@ -57,7 +60,7 @@ def _get_client():
             raise GeminiError("Chưa cấu hình DASHSCOPE_API_KEY (API key Alibaba) trong file .env", 400)
         from openai import OpenAI
 
-        _client = OpenAI(api_key=api_key(), base_url=BASE_URL, timeout=120, max_retries=0)
+        _client = OpenAI(api_key=api_key(), base_url=BASE_URL, timeout=60, max_retries=0)
     return _client
 
 
@@ -154,22 +157,39 @@ def _err_text(e) -> str:
     return (json.dumps(body, ensure_ascii=False) if body else "") + " " + str(getattr(e, "message", "") or e)
 
 
+def _transport_errors() -> tuple:
+    """Lớp lỗi mạng của thư viện HTTP mà openai SDK dùng (bản mới: httpx2, bản cũ: httpx). Mất kết nối giữa chừng
+    khi đang stream thì SDK ném thẳng lỗi này, không bọc thành openai.APIError."""
+    out = []
+    for name in ("httpx2", "httpx"):
+        try:
+            out.append(importlib.import_module(name).HTTPError)
+        except ImportError:
+            pass
+    return tuple(out)
+
+
 # ---------- gọi API ----------
 def generate_json(kind: str, parts: list, schema: type[BaseModel], system: str) -> tuple[BaseModel, dict]:
     """parts: nội dung user (audio/ảnh/text). Trả về (instance của schema, usage có tên model đã chấm)."""
     import openai
 
+    transport_errors = _transport_errors()
     sys_prompt = system + "\n\n" + prompts.JSON_ONLY.format(
         schema=json.dumps(schema.model_json_schema(), ensure_ascii=False))
     base_messages = [{"role": "system", "content": sys_prompt}, {"role": "user", "content": parts}]
     day = quota_day()
     last_error = ""
-    for model in MODELS[kind]:
+    for i, model in enumerate(MODELS[kind]):
         with _lock:
             if not _available(model, time.time()):
                 continue
+            has_next = any(_available(m, time.time()) for m in MODELS[kind][i + 1:])
         messages = list(base_messages)
-        for attempt in range(2):  # lỗi mạng/5xx hoặc JSON sai: thử lại cùng model 1 lần
+        rate_waits = [] if has_next else list(RATE_WAITS)
+        attempt = -1
+        while attempt < 1:  # lỗi mạng/5xx hoặc JSON sai: thử lại cùng model 1 lần (chờ 429 không tính vào số lần này)
+            attempt += 1
             try:
                 text, u = _stream(model, messages)
             except openai.APIStatusError as e:
@@ -178,14 +198,21 @@ def generate_json(kind: str, parts: list, schema: type[BaseModel], system: str) 
                 if code == 401 or "InvalidApiKey" in txt:
                     raise GeminiError("API key Alibaba không hợp lệ, kiểm tra DASHSCOPE_API_KEY trong .env.", 401) from e
                 if re.search(r"Arrearage|overdue|insufficient.?balance", txt, re.I):
-                    raise GeminiError("Tài khoản Alibaba hết tiền (Arrearage). Nạp tiền hoặc chuyển về Gemini.",
+                    raise GeminiError("Tài khoản Alibaba hết tiền (Arrearage). Cần nạp tiền.",
                                       402) from e
+                if "Unpurchased" in txt:
+                    raise GeminiError("Tài khoản Alibaba chưa được dùng model (AccessDenied.Unpurchased). Vào Model Studio "
+                                      "(Singapore) kích hoạt dịch vụ và kiểm tra thanh toán.", 403) from e
                 if re.search(r"FreeTierOnly|free tier.*(exhaust|used up)", txt, re.I):
                     _mark(model, "quota", 0, txt)  # hết gói miễn phí của model này, model khác còn quota riêng
                     log.warning("%s hết gói miễn phí, thử model tiếp theo", model)
                     last_error = f"{model}: hết gói miễn phí"
                     break
                 if code == 429 or "Throttling" in txt:
+                    if rate_waits:  # nhiều bài gửi cùng lúc: chờ một chút (lệch nhau) rồi thử lại
+                        time.sleep(rate_waits.pop(0) + random.random() * 2)
+                        attempt -= 1
+                        continue
                     _mark(model, "rate", time.time() + RATE_COOLDOWN, txt)
                     log.warning("%s bị giới hạn tốc độ, thử model tiếp theo", model)
                     last_error = f"{model}: giới hạn tốc độ"
@@ -204,7 +231,7 @@ def generate_json(kind: str, parts: list, schema: type[BaseModel], system: str) 
                     last_error = f"{model}: lỗi server {code}"
                     break
                 raise GeminiError(f"Alibaba lỗi {code}: {txt.strip()[:300]}", code) from e
-            except (openai.APIConnectionError, openai.APITimeoutError) as e:
+            except (openai.APIError, *transport_errors) as e:  # gồm cả mất kết nối giữa chừng khi đang stream
                 db.model_usage_add(day, model, ok=False)
                 if attempt == 0:
                     time.sleep(2)
@@ -234,4 +261,4 @@ def generate_json(kind: str, parts: list, schema: type[BaseModel], system: str) 
     if waits:
         raise GeminiError("Alibaba đang giới hạn tốc độ hoặc server bận, thử lại sau ít phút.", 429, min(waits))
     raise GeminiError("Không model Alibaba nào chấm được" + (f" ({last_error})" if last_error else "") +
-                      ". Kiểm tra key/model trong .env hoặc chuyển về Gemini.", 502)
+                      ". Kiểm tra key/model trong .env.", 502)
