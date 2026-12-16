@@ -144,6 +144,14 @@ await page.selectOption('#clsSel', '');
 await page.waitForFunction(() => document.querySelectorAll('#cards .card .msg').length === 3 && !document.querySelector('#cards .spinner'), null, { timeout: 15000 });
 check('đổi lớp khi đã chấm: hỏi rồi chấm lại', /Chấm lại 3 bài/.test(asked) && gradeRequests === before + 3, asked);
 
+// ---- tên file dài không làm đầu card xuống dòng ----
+await page.click('#clear');
+await drop(640, 300, [mk('2aOboRJvhIn4m0I80Bzw3JeuKKf2ORniLj9V1BHk-ten-file-rat-dai-tai-ve-tu-zalo.png')]);
+const head = await page.$eval('#cards .card-head', h => { const m = [...h.children].map(c => { const r = c.getBoundingClientRect(); return r.top + r.height / 2; });
+  return { spread: Math.max(...m) - Math.min(...m), full: h.querySelector('.name').title }; });
+check('tên file dài: đầu card vẫn nằm trên một dòng, rê chuột thấy tên đầy đủ', head.spread < 5 && /zalo\.png$/.test(head.full), JSON.stringify(head));
+await (await page.$('#cards .card')).screenshot({ path: path.join(process.env.SHOT_DIR || tmp, 'long-name.png') });
+
 // ---- nút "Sửa đáp án" đỏ khi lớp đang chọn có đáp án ----
 {
   const [a, b] = [clsVal, clsVal2];
@@ -198,6 +206,10 @@ const placed = await page.evaluate(() => {
 });
 check('tên học sinh không đè lên chữ trong ảnh', placed.overlap === 0 && placed.r.band === 0, JSON.stringify(placed.r));
 check('tên học sinh to hơn chữ đáp án', placed.r.fs > Math.max(...placed.r.answerFs));
+const px = await page.$eval('#cards canvas', (c, r) => { const g = (x, y) => [...c.getContext('2d').getImageData(x, y, 1, 1).data].slice(0, 3).join();
+  return { corner: g(r.x + 1, r.y + 1), edge: g(r.x + r.w / 2, r.y + 3) }; }, placed.r);
+check('khung tên nền đỏ, bo góc', px.edge === '225,29,39' && px.corner !== '225,29,39', JSON.stringify(px));
+await page.screenshot({ path: path.join(process.env.SHOT_DIR || tmp, 'name.png') });
 check('góc trên phải có chữ nên tên chuyển sang chỗ khác', !(placed.r.y < 100 && placed.r.x > 500 * placed.scale));
 await page.fill('#stuInp', '');
 check('xoá tên thì ảnh không còn khung tên', await page.$eval('#cards canvas', c => c.dataset.nameRect) === '');
@@ -212,8 +224,8 @@ await page.$eval('#cards .card .corr-list', l => l.querySelectorAll('input[type=
 check('bỏ chọn hết lỗi thì không ghi tên', await page.$eval('#cards canvas', c => c.dataset.nameRect) === '');
 await page.screenshot({ path: path.join(process.env.SHOT_DIR || tmp, 'name-full.png') });
 
-// ---- tên to ≈2 lần chữ đáp án, gần tâm ảnh; lỗi sát nhau thì chữ đáp án ra chỗ trống + mũi tên ----
-check('tên học sinh to rõ hơn chữ đáp án (≥1,5 lần)', placed.r.fs >= 1.5 * Math.min(...placed.r.answerFs), JSON.stringify(placed.r));
+// ---- tên to ≈1,5 lần chữ đáp án, gần tâm ảnh; lỗi sát nhau thì chữ đáp án ra chỗ trống + mũi tên ----
+check('tên học sinh to rõ hơn chữ đáp án (≥1,2 lần)', placed.r.fs >= 1.2 * Math.min(...placed.r.answerFs), JSON.stringify(placed.r));
 check('tên học sinh nằm gần giữa ảnh theo chiều ngang', Math.abs(placed.r.x + placed.r.w / 2 - 500 * placed.scale) < 250 * placed.scale, JSON.stringify(placed.r));
 const crowdedImg = Buffer.from(await page.evaluate(() => {
   const c = document.createElement('canvas'); c.width = 1200; c.height = 900;

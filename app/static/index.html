@@ -70,6 +70,7 @@
   .htable th, .htable td { text-align:left; padding:6px 8px; border-bottom:1px solid var(--line); vertical-align:top; }
   .htable td.sum { color:var(--muted); max-width:380px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   .htable tr:hover td { background:#f8fafc; }
+  .htable .fname { display:inline-block; max-width:200px; font-size:12px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; vertical-align:bottom; }
   .card-head { flex-wrap:wrap; }
   .card-head input.student { width:190px; padding:4px 8px; font-size:14px; }
   .card-head select { padding:4px 6px; }
@@ -111,7 +112,7 @@
   .cards { display:grid; gap:16px; }
   .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:16px; }
   .card-head { display:flex; align-items:center; gap:10px; margin-bottom:10px; }
-  .card-head .name { font-weight:600; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .card-head .name { font-size:12px; color:var(--muted); max-width:170px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   .tag { font-size:12px; padding:2px 8px; border-radius:99px; background:#eef2f6; color:#475467; }
   .card-head .actions { margin-left:auto; display:flex; gap:6px; }
   /* Lớp + học sinh trên card: to, đậm, đỏ giống thanh trên */
@@ -1159,14 +1160,14 @@ function renderGrammar(card, d) {
       if (it.arrow) placed.push(...lineRects(it.arrow, lw * 3));
     }
 
-    // 2. tên học sinh: chỉ khi còn lỗi được chọn, có tên và đang bật. Chữ to ≈2 lần chữ đáp án,
+    // 2. tên học sinh: chỉ khi còn lỗi được chọn, có tên và đang bật. Chữ to ≈1,5 lần chữ đáp án,
     //    đặt ở chỗ trống gần tâm ảnh nhất, không đè chữ trong ảnh, khung lỗi, chữ đáp án, mũi tên.
     const name = studentName(card);
     if (!clean) $('.name-opt', body).hidden = !name;   // "Không tên": không có gì để ghi lên ảnh
     let label = null, band = 0;
     if (on.length && name && $('.name-on', body).checked) {
       const fsList = items.map(i => i.fs).sort((a, b) => a - b);
-      let nfs = Math.round(Math.min((fsList[fsList.length >> 1] || W / 30) * 2, W / 11));   // chỉ có đường nối: lấy cỡ chữ mặc định
+      let nfs = Math.round(Math.min((fsList[fsList.length >> 1] || W / 30) * 1.5, W / 14));   // chỉ có đường nối: lấy cỡ chữ mặc định
       const lp0 = () => Math.round(nfs * 0.25), lwN = lw;
       ctx.font = `bold ${nfs}px system-ui,"Segoe UI",sans-serif`;
       let ntw = ctx.measureText(name).width;
@@ -1215,9 +1216,8 @@ function renderGrammar(card, d) {
     canvas.dataset.nameRect = '';
     if (label) {
       const { x, y, bw, bh, lwN, lp, nfs } = label;
-      ctx.fillStyle = 'rgba(255,255,255,.88)'; ctx.fillRect(x, y, bw, bh);
-      ctx.strokeStyle = RED; ctx.lineWidth = lwN; ctx.strokeRect(x + lwN / 2, y + lwN / 2, bw - lwN, bh - lwN);
-      ctx.font = `bold ${nfs}px system-ui,"Segoe UI",sans-serif`; ctx.fillStyle = RED; ctx.textBaseline = 'middle';
+      ctx.fillStyle = RED; ctx.beginPath(); ctx.roundRect(x, y, bw, bh, bh * 0.2); ctx.fill();   // nền đỏ, bo nhẹ 4 góc
+      ctx.font = `bold ${nfs}px system-ui,"Segoe UI",sans-serif`; ctx.fillStyle = '#fff'; ctx.textBaseline = 'middle';
       ctx.fillText(label.name, x + lwN + lp, y + bh / 2);
       canvas.dataset.nameRect = JSON.stringify({ x, y, w: bw, h: bh, band, fs: nfs, answerFs: items.map(i => i.fs) });   // dùng cho test
     }
@@ -1309,7 +1309,7 @@ async function loadHistory() {
       <td>${fmtDate(r.created_at)}</td>
       <td><span class="tag k-${r.kind}">${r.kind === 'speaking' ? 'Phát âm' : 'Ngữ pháp'}</span>${r.model ? `<br><span class="muted">${esc(r.model)}</span> ${feeTag(r.paid)}` : ''}</td>
       <td>${esc(r.class_name || '—')}${r.has_answer ? ' ✓' : ''}</td>
-      <td>${r.student ? `<b>${esc(r.student)}</b>` : `<span class="muted">${NO_NAME}</span>`}<br><span class="muted">${esc(r.filename)}</span></td>
+      <td>${r.student ? `<b>${esc(r.student)}</b>` : `<span class="muted">${NO_NAME}</span>`}<br><span class="muted fname" title="${esc(r.filename)}">${esc(r.filename)}</span></td>
       <td class="sum" title="${esc(r.summary)}">${esc(r.summary)}</td>
       <td style="white-space:nowrap"><button class="h-open">Mở</button> <button class="h-del" title="Xoá khỏi lịch sử">✕</button></td>
     </tr>`).join('');
