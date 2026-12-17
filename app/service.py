@@ -3,6 +3,7 @@
 Lựa chọn AI (dropdown "AI") lưu trong bộ nhớ, mở lại app luôn về mặc định:
 - mix: video chấm bằng Alibaba Qwen, ảnh chấm bằng Gemini (như gemini-auto). Mặc định khi có DASHSCOPE_API_KEY.
 - gemini-auto: Gemini miễn phí, hết lượt thì dùng key trả phí (GEMINI_API_KEY_PAID). Mặc định khi chỉ có key này.
+- gemini-paid: gọi thẳng key trả phí cho nhanh (làn trả phí); key lỗi hoặc hết GEMINI_PAID_DAILY_LIMIT thì dùng key miễn phí.
 - gemini: chỉ Gemini miễn phí.
 - alibaba: ẩn, chỉ hiện khi ENABLE_ALIBABA=1 (qwen3-vl-plus chấm ảnh kém, 13/12/2026).
 Các lựa chọn Gemini dùng chung provider "gemini" (cache, lịch sử, thống kê): kết quả như nhau, chỉ khác key.
@@ -57,9 +58,11 @@ def _lane(provider: str) -> str:
 
 MIX = "mix"
 AUTO = "gemini-auto"
+PAID = "gemini-paid"
 CHOICES = {  # id lựa chọn -> (tên hiển thị, provider chấm video, provider chấm ảnh)
     MIX: ("Video: Alibaba Qwen (trả phí) · Ảnh: Gemini", qwen.PROVIDER, "gemini"),
     AUTO: ("Gemini (miễn phí → trả phí khi hết lượt)", "gemini", "gemini"),
+    PAID: ("Gemini (chỉ trả phí, nhanh)", "gemini", "gemini"),
     "gemini": ("Gemini (chỉ miễn phí)", "gemini", "gemini"),
     qwen.PROVIDER: ("Alibaba Qwen (trả phí)", qwen.PROVIDER, qwen.PROVIDER),
 }
@@ -74,7 +77,7 @@ def _visible(c: str) -> bool:
 
 
 def choice_available(c: str) -> bool:
-    if c == AUTO:
+    if c in (AUTO, PAID):
         return bool(gemini.PAID_KEY)
     if c in (MIX, qwen.PROVIDER):
         return qwen.available()
@@ -84,7 +87,7 @@ def choice_available(c: str) -> bool:
 def _reason(c: str) -> str:
     if choice_available(c):
         return ""
-    return "Chưa có GEMINI_API_KEY_PAID trong .env" if c == AUTO else "Chưa có DASHSCOPE_API_KEY trong .env"
+    return "Chưa có GEMINI_API_KEY_PAID trong .env" if c in (AUTO, PAID) else "Chưa có DASHSCOPE_API_KEY trong .env"
 
 
 def providers() -> list[dict]:
@@ -98,8 +101,14 @@ def default_choice() -> str:
     return AUTO if choice_available(AUTO) else "gemini"
 
 
-_choice = default_choice()
-gemini.allow_paid = _choice != "gemini"
+def _apply(c: str) -> None:
+    global _choice
+    _choice = c
+    gemini.allow_paid = c != "gemini"
+    gemini.paid_first = c == PAID
+
+
+_apply(default_choice())
 
 
 def get_choice() -> str:
@@ -113,13 +122,11 @@ def get_provider(kind: str = "grammar") -> str:
 
 def set_provider(c: str) -> str:
     """Đổi lựa chọn AI. Trả về id lựa chọn."""
-    global _choice
     if c not in CHOICES or not _visible(c):
         raise ValueError(f"Không có AI '{c}'.")
     if not choice_available(c):
         raise ValueError(_reason(c) + ", chưa dùng được lựa chọn này.")
-    _choice = c
-    gemini.allow_paid = c != "gemini"
+    _apply(c)
     return _choice
 
 

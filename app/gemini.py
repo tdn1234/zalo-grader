@@ -40,9 +40,10 @@ MOCK = os.getenv("MOCK_GEMINI", "0") == "1"
 # và chỉ khi giáo viên không chọn "Gemini (chỉ miễn phí)" (service đặt allow_paid).
 PAID_KEY = os.getenv("GEMINI_API_KEY_PAID", "").strip()
 PAID_MODELS = [m.strip() for m in os.getenv("GEMINI_PAID_MODELS", "gemini-3.8-flash").split(",") if m.strip()]
-PAID_DAILY_LIMIT = int(os.getenv("GEMINI_PAID_DAILY_LIMIT", "50"))  # số bài trả phí tối đa mỗi ngày (giờ Thái Bình Dương)
+PAID_DAILY_LIMIT = int(os.getenv("GEMINI_PAID_DAILY_LIMIT", "150"))  # số bài trả phí tối đa mỗi ngày (giờ Thái Bình Dương)
 PAID_TAG = "@paid"  # hậu tố tên model trong model_usage / _state cho lượt gọi bằng key trả phí
 allow_paid = False
+paid_first = False  # lựa chọn "Gemini (chỉ trả phí, nhanh)": gọi key trả phí trước, không được mới dùng key miễn phí
 QUOTA_TZ = ZoneInfo("America/Los_Angeles")  # Google đặt lại hạn mức ngày theo giờ Thái Bình Dương
 MINUTE_COOLDOWN = 60
 SERVER_COOLDOWN = 30
@@ -85,12 +86,15 @@ def paid_used_today() -> int:
 
 
 def will_use_paid() -> bool:
-    """Bài tiếp theo sẽ chấm bằng key trả phí (mọi model miễn phí đang hết lượt và còn lượt trả phí)."""
+    """Bài tiếp theo sẽ chấm bằng key trả phí: còn lượt trả phí và (đang chọn "chỉ trả phí" hoặc hết lượt miễn phí)."""
     if not (allow_paid and PAID_KEY):
         return False
     now = time.time()
     with _lock:
-        if any(_available(m, now) for m in MODELS):
+        if paid_first:
+            if not any(_available(m + PAID_TAG, now) for m in PAID_MODELS):
+                return False
+        elif any(_available(m, now) for m in MODELS):
             return False
     return paid_used_today() < PAID_DAILY_LIMIT
 
@@ -211,7 +215,8 @@ def models_status() -> dict:
     with _lock:
         free, paid = rows(MODELS), rows(PAID_MODELS, PAID_TAG)
     return {"models": free, "reset_at": next_reset(), "mock": MOCK,
-            "paid": {"configured": bool(PAID_KEY), "enabled": allow_paid and bool(PAID_KEY), "models": paid,
+            "paid": {"configured": bool(PAID_KEY), "enabled": allow_paid and bool(PAID_KEY),
+                     "first": paid_first and allow_paid and bool(PAID_KEY), "models": paid,
                      "used_today": sum(m["ok_today"] for m in paid), "limit": PAID_DAILY_LIMIT}}
 
 
@@ -241,21 +246,29 @@ def generate_json(parts: list, schema: type[BaseModel], system: str) -> tuple[Ba
         temperature=0.2,
     )
     day = quota_day()
-    got = _try_models(MODELS, parts, config, schema, day, paid=False)
-    if got:
-        return got
+    use_paid = allow_paid and bool(PAID_KEY)
     note = ""
-    if allow_paid and PAID_KEY:
-        if n := _reserve_paid():
-            log.warning("Hết lượt miễn phí, chấm bằng key trả phí (%d/%d bài hôm nay)", n, PAID_DAILY_LIMIT)
+    for paid in ((True, False) if use_paid and paid_first else (False, True) if use_paid else (False,)):
+        if not paid:
+            got = _try_models(MODELS, parts, config, schema, day, paid=False)
+        elif n := _reserve_paid():
+            log.info("Chấm bằng key trả phí (%d/%d bài hôm nay)", n, PAID_DAILY_LIMIT)
             try:
                 got = _try_models(PAID_MODELS, parts, config, schema, day, paid=True)
+            except GeminiError as e:
+                if not paid_first or e.code is None:  # code None: bị bộ lọc chặn..., key miễn phí cũng sẽ vậy
+                    raise
+                log.warning("Key trả phí lỗi, chuyển sang key miễn phí: %s", e)
+                note, got = f" {e}", None
+                if re.search(r"api[_ ]key", str(e), re.I):  # key sai: khỏi thử lại ở mọi bài sau
+                    for m in PAID_MODELS:
+                        _mark(m + PAID_TAG, "unavailable", 0, str(e))
             finally:
                 _release_paid()
-            if got:
-                return got
         else:
-            note = f" Đã dùng hết {PAID_DAILY_LIMIT} bài trả phí hôm nay (GEMINI_PAID_DAILY_LIMIT)."
+            note, got = f" Đã dùng hết {PAID_DAILY_LIMIT} bài trả phí hôm nay (GEMINI_PAID_DAILY_LIMIT).", None
+        if got:
+            return got
     raise _all_exhausted_error(time.time(), note)
 
 

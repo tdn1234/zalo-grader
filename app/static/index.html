@@ -1434,9 +1434,11 @@ async function loadModels() {
   const vidBad = vids.length > 0 && !vids.some(m => m.status === 'ready');
   btn.textContent = s.mock ? `Model: giả lập${ali ? ' (Alibaba)' : ''} ▾` : ready ? `Model: ${first.model} · ${ready}/${s.models.length} sẵn sàng ▾`
     : s.paid?.enabled && s.paid.used_today < s.paid.limit ? 'Hết lượt miễn phí · đang dùng key trả phí ▾' : 'Hết lượt tất cả model ▾';
+  const paidNow = s.paid?.first && s.paid.used_today < s.paid.limit && s.paid.models.find(m => m.status === 'ready');
+  if (paidNow && !s.mock) btn.textContent = `Model: ${paidNow.model} · trả phí ▾`;
   if (vids.length) btn.textContent = `Video: ${vidBad ? 'Alibaba đang lỗi → Gemini' : vids.find(m => m.status === 'ready').model} · Ảnh: ${btn.textContent.replace(/^Model: /, '')}`;
-  btn.classList.toggle('bad', !s.mock && !ready);
-  btn.classList.toggle('warn', !s.mock && ready > 0 && (ready < s.models.length || vidBad));
+  btn.classList.toggle('bad', !s.mock && !ready && !paidNow);
+  btn.classList.toggle('warn', !s.mock && !paidNow && ready > 0 && (ready < s.models.length || vidBad));
   const label = m => ({
     ready: '<span class="ready">Sẵn sàng</span>',
     minute: `<span class="wait">Hết lượt theo phút, đến ${hhmm(m.until)}</span>`,
@@ -1458,11 +1460,12 @@ async function loadModels() {
     ${s.models.map(m => `<tr title="${esc(m.error)}"><td>${esc(m.model)}${kindLabel(m)}</td><td>${label(m)}</td><td>${m.ok_today} ok${m.fail_today ? ` · ${m.fail_today} lỗi` : ''}</td></tr>`).join('')}
     </tbody></table>${paidBlock(s.paid, label)}`;
 }
-// Key Gemini trả phí dự phòng: chỉ dùng khi hết lượt miễn phí và đang chọn "miễn phí → trả phí khi hết lượt"
+// Key Gemini trả phí dự phòng: chỉ dùng khi hết lượt miễn phí và đang chọn "miễn phí → trả phí khi hết lượt", hoặc dùng trước khi chọn "chỉ trả phí, nhanh"
 function paidBlock(p, label) {
   if (!p) return '';
   if (!p.configured) return '<div class="muted" style="margin-top:8px">Chưa có key trả phí dự phòng (GEMINI_API_KEY_PAID trong .env).</div>';
-  const head = p.enabled ? `Key trả phí: dùng khi hết lượt miễn phí · hôm nay ${p.used_today}/${p.limit} bài`
+  const head = p.first ? `Key trả phí: dùng trước cho mọi bài, lỗi hoặc đủ giới hạn thì dùng key miễn phí · hôm nay ${p.used_today}/${p.limit} bài`
+    : p.enabled ? `Key trả phí: dùng khi hết lượt miễn phí · hôm nay ${p.used_today}/${p.limit} bài`
     : `Key trả phí: đang tắt vì ô AI chọn "chỉ miễn phí" · hôm nay ${p.used_today}/${p.limit} bài`;
   return `<div style="margin-top:10px"><span class="tag paid">trả phí</span> <span class="muted">${head}</span></div>
     <table><tbody>${p.models.map(m => `<tr title="${esc(m.error)}"><td>${esc(m.model)}</td><td>${label(m)}</td><td>${m.ok_today} ok${m.fail_today ? ` · ${m.fail_today} lỗi` : ''}</td></tr>`).join('')}</tbody></table>`;
@@ -1474,7 +1477,7 @@ async function loadProviders() {
   const sel = $('#provSel');
   sel.innerHTML = s.providers.map(p => `<option value="${p.id}" ${p.available ? '' : 'disabled'} title="${esc(p.reason)}">${esc(p.name)}${p.available ? '' : ' · chưa có key'}</option>`).join('');
   sel.value = s.current;
-  sel.classList.toggle('paid', ['alibaba', 'mix'].includes(s.current));
+  sel.classList.toggle('paid', ['alibaba', 'mix', 'gemini-paid'].includes(s.current));
 }
 $('#provSel').onchange = async e => {
   try {
@@ -1482,6 +1485,7 @@ $('#provSel').onchange = async e => {
     toast({ mix: 'Video chấm bằng Alibaba Qwen (trả phí), ảnh chấm bằng Gemini',
       gemini: 'Đã chuyển sang Gemini (chỉ miễn phí): hết lượt thì chờ có lượt lại',
       'gemini-auto': 'Đã chuyển sang Gemini: miễn phí trước, hết lượt thì dùng key trả phí',
+      'gemini-paid': 'Đã chuyển sang Gemini trả phí: chấm nhiều bài cùng lúc, mỗi bài đều tính tiền',
       alibaba: 'Đã chuyển sang Alibaba Qwen (trả phí theo lượng dùng)' }[s.current] || 'Đã đổi AI', 2500);
   } catch (err) { toast(err.message, 4000); }
   loadProviders(); loadModels();

@@ -481,7 +481,7 @@ def test_paid_fallback():
     from app import db, gemini, service
 
     real = (gemini._call_model, gemini.MODELS, gemini.time.sleep, gemini.PAID_KEY, gemini.PAID_MODELS,
-            gemini.PAID_DAILY_LIMIT, gemini.allow_paid)
+            gemini.PAID_DAILY_LIMIT, gemini.allow_paid, gemini.paid_first)
     gemini.MODELS, gemini.PAID_MODELS = ["f-a", "f-b"], ["p-a"]
     try:
         # chưa có key trả phí: lựa chọn "miễn phí -> trả phí" bị mờ, không chọn được
@@ -515,9 +515,28 @@ def test_paid_fallback():
             assert e.code == 429 and "bài trả phí hôm nay" in str(e) and "p-a@paid" not in calls
         gemini.PAID_DAILY_LIMIT = 50
 
+        # chọn "chỉ trả phí, nhanh": gọi key trả phí trước dù còn lượt miễn phí, chạy ở làn trả phí
+        gemini._state.clear()
+        assert client.put("/api/settings/provider", json={"provider": "gemini-paid"}).json()["current"] == "gemini-paid"
+        assert service.get_provider("speaking") == service.get_provider("grammar") == "gemini"
+        assert service._lane("gemini") == "paid" and client.get("/api/models").json()["paid"]["first"]
+        g, Out, calls = _rotation_env({"p-a": [None], "f-a": [None]})
+        assert g.generate_json(["x"], Out, "sys")[1]["paid"] is True and calls == ["p-a@paid"]
+        # key trả phí hết lượt / lỗi 400 -> chấm bằng key miễn phí, không đánh dấu paid
+        for err in ("day", 400):
+            g, Out, calls = _rotation_env({"p-a": [err], "f-a": [None]})
+            assert "paid" not in g.generate_json(["x"], Out, "sys")[1] and calls == ["p-a@paid", "f-a"], err
+            assert service._lane("gemini") == ("free" if err == "day" else "paid")
+        # đủ giới hạn ngày -> key miễn phí, làn miễn phí
+        g, Out, calls = _rotation_env({"p-a": [None], "f-a": [None]})
+        gemini.PAID_DAILY_LIMIT = g.paid_used_today()
+        assert "paid" not in g.generate_json(["x"], Out, "sys")[1] and calls == ["f-a"]
+        assert service._lane("gemini") == "free"
+        gemini.PAID_DAILY_LIMIT = 50
+
         # chọn "chỉ miễn phí": hết lượt thì báo lỗi, không dùng key trả phí
         client.put("/api/settings/provider", json={"provider": "gemini"})
-        assert not gemini.allow_paid
+        assert not gemini.allow_paid and not gemini.paid_first
         g, Out, calls = _rotation_env({"f-a": ["day"], "f-b": ["day"], "p-a": [None]})
         try:
             g.generate_json(["x"], Out, "sys"); raise AssertionError("phải lỗi")
@@ -535,7 +554,7 @@ def test_paid_fallback():
             db.delete_result(r["id"])   # không để lại trong lịch sử cho test sau
     finally:
         (gemini._call_model, gemini.MODELS, gemini.time.sleep, gemini.PAID_KEY, gemini.PAID_MODELS,
-         gemini.PAID_DAILY_LIMIT, gemini.allow_paid) = real
+         gemini.PAID_DAILY_LIMIT, gemini.allow_paid, gemini.paid_first) = real
         gemini._state.clear()
         service._choice = "gemini"
 
