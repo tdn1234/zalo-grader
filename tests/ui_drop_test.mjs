@@ -360,6 +360,7 @@ await page.evaluate(async () => {
 await page.click('#clear');
 await page.selectOption('#clsSel', '');
 await page.fill('#stuInp', 'Không tên');
+const bigImage = await makeImage(false);
 await page.setInputFiles('#picker', { name: 'dap-an.png', mimeType: 'image/png', buffer: await makeImage(false) });
 await page.click('#startBtn');
 await page.waitForFunction(() => document.querySelector('#cards .card .save-ans'), null, { timeout: 15000 });
@@ -378,11 +379,108 @@ check('xem trước thì chưa lưu', await page.inputValue('#ansGrammar') === '
 await page.screenshot({ path: path.join(process.env.SHOT_DIR || tmp, 'save-answer.png'), fullPage: true });
 await page.fill('#cards .ans-text', preview + '\n9. thêm tay');
 await page.click('#cards .ans-save');
-await page.waitForFunction(() => document.querySelector('#cards .ans-box').hidden);
+await page.waitForSelector('#cards .ans-box.saved');
 check('lưu: thêm vào cuối đáp án cũ của lớp', await page.inputValue('#ansGrammar') === '1. cũ\n\n' + preview + '\n9. thêm tay', await page.inputValue('#ansGrammar'));
+const savedUi = await page.$eval('#cards .card', c => ({ shown: !c.querySelector('.ans-box').hidden, text: c.querySelector('.ans-text').value,
+  btns: ['.save-ans', '.ans-save'].map(s => c.querySelector(s)).every(b => b.disabled && /Đã lưu/.test(b.textContent)), dup: c.querySelector('.dup').textContent }));
+check('lưu xong: giữ ô đáp án, mờ cả hai nút lưu', savedUi.shown && savedUi.btns && !savedUi.dup && savedUi.text === preview + '\n9. thêm tay', JSON.stringify(savedUi));
+await page.click('#cards .retry');
+await page.waitForFunction(() => document.querySelector('#cards .card .save-ans:not([disabled])'), null, { timeout: 15000 });
+check('chấm lại: xoá ô đáp án, bật lại nút lưu, đáp án đã lưu của lớp giữ nguyên', await page.$eval('#cards .ans-box', b => b.hidden && !b.querySelector('.ans-text').value)
+  && /9\. thêm tay/.test(await page.inputValue('#ansGrammar')));
 await page.click('#cards .save-ans');
 await page.waitForSelector('#cards .ans-box:not([hidden])');
 check('lưu lần nữa: cảnh báo trùng tên bài', /trùng/.test(await page.textContent('#cards .dup')));
+
+// ---- tick "Lưu vào đáp án" trước khi chấm ----
+const addImage = (name) => page.setInputFiles('#picker', { name, mimeType: 'image/png', buffer: Buffer.concat([bigImage, Buffer.from(name)]) });
+let keyRequests = 0;
+page.on('request', r => { if (/\/answer-key$/.test(r.url())) keyRequests++; });
+await page.click('#clear');
+await page.selectOption('#clsSel', '');
+await addImage('tick.png'); await addImage('khong-tick.png');
+check('chưa chọn lớp: ô tick lưu đáp án bị mờ', await page.$$eval('#cards .want-ans input', b => b.length === 2 && b.every(x => x.disabled)));
+await page.selectOption('#clsSel', 'Lop DA');
+check('ô tick ghi tên lớp, mặc định tắt', await page.$$eval('#cards .want-ans', l => l.every(x => /Lop DA/.test(x.textContent) && !x.querySelector('input').checked && !x.querySelector('input').disabled)));
+await page.check('#cards .card:last-child .want-ans input');
+await page.screenshot({ path: path.join(process.env.SHOT_DIR || tmp, 'want-answer.png') });
+const ansBefore = await page.inputValue('#ansGrammar');
+await page.click('#startBtn');
+await page.waitForSelector('#cards .card:last-child .ans-box:not([hidden])', { timeout: 15000 });
+await page.waitForSelector('#cards .card:first-child .save-ans', { timeout: 15000 });
+check('đã tick: chấm xong tự mở ô đáp án để xem, chưa lưu; bài không tick thì không gọi AI', keyRequests === 1
+  && await page.$eval('#cards .card:first-child .ans-box', b => b.hidden) && await page.inputValue('#ansGrammar') === ansBefore, `${keyRequests} lượt đọc`);
+
+// ---- tiêu đề trang ----
+check('tiêu đề: "Không tên" thì chỉ ghi lớp', await page.title() === 'Lop DA – Chấm bài tiếng Anh', await page.title());
+await page.fill('#stuInp', 'Bin');
+check('tiêu đề có tên học sinh + lớp', await page.title() === 'Bin · Lop DA – Chấm bài tiếng Anh', await page.title());
+await page.fill('#stuInp', '');
+check('chưa chọn học sinh: tiêu đề gốc', await page.title() === 'Chấm bài tiếng Anh', await page.title());
+await page.fill('#stuInp', 'Không tên');
+
+// ---- tự thử lại khi lỗi: 1, 3, 5 giây rồi dừng ----
+const times = []; let failures = Infinity, failBody = { detail: 'AI bận', retryable: true };
+await page.route('**/api/grammar', async route => {
+  times.push(Date.now());
+  if (failures-- > 0) await route.fulfill({ status: 502, contentType: 'application/json', body: JSON.stringify(failBody) });
+  else await route.continue();
+});
+const gradeOne = async name => { await page.click('#clear'); times.length = 0; await addImage(name); await page.click('#startBtn'); };
+await gradeOne('loi-mai.png');
+await page.waitForSelector('#cards .retry-info');
+check('lỗi tạm thời: báo đang tự thử lại lần 1/3', /AI bận[\s\S]*lần 1\/3/.test(await page.textContent('#cards .card .body')));
+await page.screenshot({ path: path.join(process.env.SHOT_DIR || tmp, 'retry.png') });
+await page.waitForFunction(() => document.querySelector('#cards .card')._state === 'error', null, { timeout: 20000 });
+const gaps = times.slice(1).map((t, i) => (t - times[i]) / 1000);
+check('thử lại sau 1, 3, 5 giây rồi dừng, nhắc chấm lại bằng tay', gaps.length === 3 && [1, 3, 5].every((s, i) => gaps[i] >= s - 0.1 && gaps[i] < s + 1.5)
+  && /Đã tự thử lại 3 lần/.test(await page.textContent('#cards .card .body')) && /1\/1/.test(await page.textContent('#counter')), gaps.join(', '));
+failures = 1; times.length = 0;
+await page.click('#cards .retry');
+await page.waitForSelector('#cards .retry-now');
+await page.click('#cards .retry-now');
+await page.waitForSelector('#cards canvas', { timeout: 15000 });
+check('chấm lại bằng tay: được thử lại từ đầu, "Thử lại ngay" chấm được', times.length === 2 && /2\/2/.test(await page.textContent('#counter')), await page.textContent('#counter'));
+failures = Infinity; failBody = { detail: 'Hết lượt cả ngày', retryable: false };
+await gradeOne('het-luot.png');
+await page.waitForFunction(() => document.querySelector('#cards .card')._state === 'error');
+check('lỗi không tạm thời: không tự thử lại', times.length === 1 && !(await page.$('#cards .retry-now')));
+failBody = { detail: 'AI bận', retryable: true };
+await gradeOne('dong-card.png');
+await page.waitForSelector('#cards .retry-info');
+check('đang chờ thử lại: tính là đang bận', await page.evaluate(() => pageBusy()));
+await page.click('#cards .remove');
+check('đóng card khi chờ thử lại: huỷ, hết bận', await page.evaluate(() => !pageBusy() && done === total));
+await page.unroute('**/api/grammar');
+
+// đọc đáp án lỗi tạm thời cũng tự thử lại
+let keyFails = 1;
+await page.route('**/answer-key', route => keyFails-- > 0
+  ? route.fulfill({ status: 502, contentType: 'application/json', body: JSON.stringify(failBody) }) : route.continue());
+await gradeOne('doc-dap-an-loi.png');
+await page.waitForSelector('#cards .save-ans:not([disabled])', { timeout: 15000 });
+await page.click('#cards .save-ans');
+await page.waitForFunction(() => /thử lại lần 1\/3/.test(document.querySelector('#cards .save-ans').textContent));
+check('đọc đáp án lỗi: tự thử lại, vẫn tính là đang bận', await page.evaluate(() => pageBusy()));
+await page.waitForSelector('#cards .ans-box:not([hidden])', { timeout: 15000 });
+check('đọc đáp án được sau khi thử lại, hết bận', keyFails < 0 && await page.evaluate(() => !pageBusy()));
+await page.unroute('**/answer-key');
+
+// ---- hỏi lại khi tải lại trang ----
+const tryReload = async () => {
+  let type = '';
+  const onDialog = d => { type = d.type(); d.dismiss(); };
+  page.on('dialog', onDialog);
+  await page.reload({ timeout: 5000 }).catch(() => {});   // bấm "Ở lại" thì lệnh tải lại bị huỷ
+  page.off('dialog', onDialog);
+  return type;
+};
+await page.click('#clear');
+await addImage('giu-lai.png');
+check('còn bài chờ chấm: hỏi lại khi tải lại trang, giữ nguyên bài', await tryReload() === 'beforeunload' && await cards() === 1);
+await page.click('#clear');
+check('không còn bài nào: tải lại không hỏi', await tryReload() === '');
+await page.waitForFunction(() => classes.length > 0);
 
 // ---- trang thống kê: theo lớp, học sinh, tháng, VND + USD ----
 await page.request.put(BASE + '/api/prices/mock', { data: { provider: 'gemini', input_per_m: 1.5, output_per_m: 9 } });

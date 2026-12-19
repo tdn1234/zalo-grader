@@ -850,6 +850,13 @@ def test_mix_video_alibaba_and_fallback():
         r = post(force="1")
         assert r.status_code == 502 and "hết tiền" in r.json()["detail"] and "Hết lượt Gemini" in r.json()["detail"]
         assert service._both_failed(ali_err, broken["gemini"]).retry_at == at
+        # trang web chỉ tự thử lại lỗi tạm thời: hết lượt lâu (cả ngày), sai key, bị bộ lọc chặn thì không
+        assert r.json()["retryable"] is False
+        for err, want in [(("hết lượt phút", 429, time.time() + 40), True), (("bận", 503), True),
+                          (("sai key", 400), False), (("bị chặn",), False)]:
+            broken["gemini"] = gemini.GeminiError(*err)
+            r = post(force="1")
+            assert r.status_code == 502 and r.json()["retryable"] is want, (err, r.json())
         # file hỏng: lỗi của file, không chuyển AI
         speaking.grade = real
         assert client.post("/api/speaking", files={"file": ("x.mp4", b"hong", "video/mp4")}).status_code == 400

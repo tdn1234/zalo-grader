@@ -2,13 +2,14 @@ import asyncio
 import json
 import logging
 import os
+import time
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.concurrency import run_in_threadpool
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
@@ -60,6 +61,16 @@ def _bad_request(fn, *args, **kwargs):
         return fn(*args, **kwargs)
     except ValueError as e:
         raise HTTPException(400, str(e))
+
+
+RETRY_SOON = 120  # giây: có lượt lại trong khoảng này thì trang web được tự thử lại
+
+
+@app.exception_handler(gemini.GeminiError)
+async def _ai_error(_request, e: gemini.GeminiError):
+    """Lỗi AI -> 502. retryable: lỗi tạm thời, trang web tự thử lại (hết lượt cả ngày hay sai API key thì không)."""
+    soon = e.retry_at is None or e.retry_at - time.time() <= RETRY_SOON
+    return JSONResponse({"detail": str(e), "retryable": e.retryable and soon}, 502)
 
 
 def _response(row: dict, cached: bool) -> dict:
@@ -233,8 +244,6 @@ async def _grade(kind: str, file: UploadFile, class_id: str, student: str, force
         row, cached = await service.grade(kind, data, filename, cls, _student(student), force)
     except ValueError as e:
         raise HTTPException(400, str(e))
-    except gemini.GeminiError as e:
-        raise HTTPException(502, str(e))
     return _response(row, cached)
 
 
@@ -299,10 +308,7 @@ async def answer_key(result_id: int, body: AnswerKeyIn):
     cls = _bad_request(db.get_class_by_name, body.class_name)
     if not cls:
         raise HTTPException(404, "Chọn lớp trước khi lưu đáp án.")
-    try:
-        return await service.read_answer_key(row, body.corrections, cls["name"])
-    except gemini.GeminiError as e:
-        raise HTTPException(502, str(e))
+    return await service.read_answer_key(row, body.corrections, cls["name"])
 
 
 @app.delete("/api/results/{result_id}")
