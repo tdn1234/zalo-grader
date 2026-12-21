@@ -154,6 +154,7 @@
   #chCmdBox { display:flex; gap:8px; align-items:center; background:#101828; border-radius:8px; padding:10px 12px; }
   #chCmdBox[hidden] { display:none; }
   #chCmd { flex:1; color:#fff; font-size:13px; overflow-wrap:anywhere; user-select:all; }
+  .toolbar button { white-space:nowrap; flex:none; }
   .copy-all-bottom { display:flex; justify-content:center; margin:18px 0; }
   .spinner { color:var(--muted); }
   .error { color:var(--red); }
@@ -182,6 +183,7 @@
     <select id="provSel"><option value="gemini">Gemini (chỉ miễn phí)</option></select></label>
   <a href="/thong-ke.html" class="nav-link">Thống kê</a>
   <span class="status" id="status"></span>
+  <button id="sndBtn" class="mdl-btn"></button>
   <button id="mdlBtn" class="mdl-btn" title="Trạng thái xoay vòng model Gemini">Model…</button>
   <div class="mdl-pop" id="mdlPop" hidden></div>
 </header>
@@ -431,10 +433,47 @@ const BASE_TITLE = document.title;
 const STATUS_COLOR = { checking: '#f5b800', error: '#e5252a', done: '#1d6fe8', '': '#c4c9d1' };
 function updateFavicon() {
   const s = gradingStatus(), el = $('#favicon');
+  if (s === 'checking') soundDue = true;
+  else if (soundDue) { soundDue = false; if (s && soundOn()) playSound(s); }   // cả lượt chấm chỉ kêu 1 lần
   if (el.dataset.status === s) return;
   el.dataset.status = s;
   el.href = 'data:image/svg+xml,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><circle cx="16" cy="16" r="8" fill="${STATUS_COLOR[s]}"/></svg>`);
 }
+
+// ---------- âm báo khi chấm xong / có bài lỗi ----------
+let soundDue = false;   // có lượt chấm chưa báo; bật khi đang chấm hoặc thư mục theo dõi có kết quả mới
+const soundOn = () => LS.get('sound', '1') === '1';
+// [tần số Hz, giây bắt đầu, độ dài]
+const SOUNDS = { done: [[784, 0, .18], [1175, .16, .45]], error: [[330, 0, .25], [220, .24, .5]] };
+function scheduleSound(ctx, kind) {
+  for (const [freq, at, len] of SOUNDS[kind]) {
+    const osc = ctx.createOscillator(), gain = ctx.createGain(), t = ctx.currentTime + at;
+    osc.type = kind === 'error' ? 'triangle' : 'sine';
+    osc.frequency.value = freq;
+    gain.gain.setValueAtTime(0, t);
+    gain.gain.linearRampToValueAtTime(.35, t + .015);
+    gain.gain.exponentialRampToValueAtTime(.001, t + len);
+    osc.connect(gain).connect(ctx.destination);
+    osc.start(t); osc.stop(t + len);
+  }
+}
+let audioCtx = null;
+async function playSound(kind) {
+  if (navigator.userActivation && !navigator.userActivation.hasBeenActive) return;   // chưa bấm gì vào trang: Chrome chặn tiếng, tránh kêu muộn
+  try {
+    audioCtx ??= new AudioContext();
+    if (audioCtx.state !== 'running') await audioCtx.resume();
+    scheduleSound(audioCtx, kind);
+  } catch (e) { console.warn('Không phát được âm báo', e); }
+}
+function updateSoundBtn() {
+  const on = soundOn();
+  $('#sndBtn').textContent = on ? '🔔 Âm báo: bật' : '🔕 Âm báo: tắt';
+  $('#sndBtn').title = on ? 'Kêu khi chấm xong hoặc có bài lỗi. Bấm để tắt' : 'Bấm để bật âm báo khi chấm xong hoặc có bài lỗi';
+}
+$('#sndBtn').onclick = () => { LS.set('sound', soundOn() ? '0' : '1'); updateSoundBtn(); if (soundOn()) playSound('done'); };
+updateSoundBtn();
+
 function updateTitle() {
   const s = $('#stuInp').value.trim();
   const who = s ? [isNoName(s) ? '' : s, curClass()?.name].filter(Boolean).join(' · ') : '';
@@ -1546,6 +1585,7 @@ const ibShown = new Map();  // inbox id -> card
 let ibRunning = false, ibBusy = false, ibOldSig = '', ibErrSig = '';
 let ibChecking = false, ibFailed = false;   // cho tiêu đề trang
 let ibBefore = null;   // bài đã xong / đã lỗi từ trước khi mở trang: không tính vào tiêu đề
+const ibHeard = new Set();   // bài lỗi đã báo bằng âm thanh
 const ibKey = i => `${i.id}:${i.status}:${i.updated_at}`;
 const baseName = p => p.split('/').pop();
 
@@ -1618,11 +1658,12 @@ async function pollInbox() {
         inboxId: it.id, note: inboxNote(it) });
       $('#ibCards').prepend(card);
       showResult(card, r);
-      if (!ibBefore.has(ibKey(it))) card._state = 'done';
+      if (!ibBefore.has(ibKey(it))) { card._state = 'done'; soundDue = true; }   // bài chấm nhanh có thể xong giữa 2 lần hỏi
       ibShown.set(it.id, card);
       if ($('#history').open) loadHistory();
     } catch (e) { ibShown.delete(it.id); }
   }
+  for (const k of errs.map(ibKey)) if (!ibBefore.has(k) && !ibHeard.has(k)) { ibHeard.add(k); soundDue = true; }
   ibChecking = checking; ibFailed = failedNow;
   updateTitle();   // sau khi card đã hiện, để không nháy tiêu đề
 }

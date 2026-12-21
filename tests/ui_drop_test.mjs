@@ -426,6 +426,14 @@ check('thả thêm bài chưa chấm: bỏ "🔵"', await tab() === '|Lop DA –
 await page.click('#clear');
 check('xoá hết card: tiêu đề thường', await tab() === '|Lop DA – Chấm bài tiếng Anh', await tab());
 // ghi lại mọi lần tiêu đề đổi trạng thái
+// âm báo: ghi lại thay vì phát
+await page.evaluate(() => { window.sounds = []; window.realPlay = playSound; playSound = k => { sounds.push(k); }; });
+const sounds = () => page.evaluate(() => sounds.splice(0).join());
+const peak = kind => page.evaluate(async k => {
+  const c = new OfflineAudioContext(1, 44100, 44100); scheduleSound(c, k);
+  return Math.max(...(await c.startRendering()).getChannelData(0));
+}, kind);
+check('âm báo có tiếng thật, không vỡ tiếng', await peak('done') > .2 && await peak('done') <= 1 && await peak('error') > .2 && await peak('error') <= 1);
 await page.evaluate(() => {
   window.titleLog = [];
   new MutationObserver(() => { const s = document.querySelector('#favicon').dataset.status || '-'; if (titleLog.at(-1) !== s) titleLog.push(s); })
@@ -453,6 +461,8 @@ check('thử lại sau 1, 3, 5 giây rồi dừng, nhắc chấm lại bằng ta
   && /Đã tự thử lại 3 lần/.test(await page.textContent('#cards .card .body')) && /1\/1/.test(await page.textContent('#counter')), gaps.join(', '));
 const titlesRetry = await titles();
 check('tiêu đề: 🟡 suốt các lần thử lại rồi 🔴', /^(- > )?checking > error$/.test(titlesRetry), titlesRetry);
+const s1 = await sounds();
+check('âm báo: im lặng khi tự thử lại, lỗi hẳn thì kêu 1 lần', s1 === 'error', s1);
 failures = 1; times.length = 0;
 await page.click('#cards .retry');
 await page.waitForSelector('#cards .retry-now');
@@ -462,6 +472,8 @@ check('chấm lại bằng tay: được thử lại từ đầu, "Thử lại n
 await titleIs('done');
 const titlesAgain = await titles();
 check('tiêu đề khi chấm lại + thử lại: 🟡 rồi 🔵', titlesAgain === 'checking > done', titlesAgain);
+const s2 = await sounds();
+check('âm báo: chấm lại xong thì kêu 1 lần', s2 === 'done', s2);
 failures = Infinity; failBody = { detail: 'Hết lượt cả ngày', retryable: false };
 await gradeOne('het-luot.png');
 await page.waitForFunction(() => document.querySelector('#cards .card')._state === 'error');
@@ -497,6 +509,23 @@ await page.fill('#stuInp', 'Bin');
 for (const n of ['c1.png', 'c2.png', 'c3.png']) await addImage(n);
 await page.click('#startBtn');
 await page.waitForFunction(() => /\(3 ảnh\)/.test(document.querySelector('.copy-all').textContent), null, { timeout: 15000 });
+await titleIs('done');
+const s3 = (await sounds()).split(',').at(-1);
+check('âm báo: 3 bài xong thì kêu', s3 === 'done', s3);
+// bấm cùng lúc: MOCK chấm rất nhanh, bấm lần lượt thì thành 2 lượt riêng
+await page.evaluate(() => document.querySelectorAll('#cards .retry').forEach(b => b.click()));
+await titleIs('done');
+const s4 = await sounds();
+check('âm báo: nhiều bài chỉ kêu 1 lần', s4 === 'done', s4);
+await page.click('#sndBtn');
+check('nút tắt âm báo', /🔕/.test(await page.textContent('#sndBtn')) && await sounds() === '');
+await page.click('#cards .card:first-child .retry');
+await titleIs('checking'); await titleIs('done');
+check('đã tắt thì không kêu', await sounds() === '');
+await page.click('#sndBtn');
+check('bật lại: kêu thử một tiếng', /🔔/.test(await page.textContent('#sndBtn')) && await sounds() === 'done');
+await page.evaluate(() => realPlay('done'));
+check('phát tiếng thật không lỗi', await page.evaluate(() => audioCtx?.state) === 'running');
 check('nút ở đầu và cuối trang ghi đúng số ảnh', await copyBtns() === '📋 Copy tất cả ảnh có lỗi (3 ảnh)|📋 Copy tất cả ảnh có lỗi (3 ảnh)'
   && await page.evaluate(() => { const [a, b] = document.querySelectorAll('.copy-all'); return !!a.closest('#stickyTop') && b.getBoundingClientRect().top > document.querySelector('#history').getBoundingClientRect().top; }));
 let sent = null, helperUp = true;
@@ -561,9 +590,17 @@ check('thư mục: bài đang chờ -> 🟡', /^checking\|/.test(await pollAs(ib
 check('thư mục: bài lỗi -> 🔴', /^error\|/.test(await pollAs(ibItem('error', 't2', { error: 'hỏng' }))), await tab());
 check('thư mục: đang chấm -> 🟡', /^checking\|/.test(await pollAs(ibItem('grading', 't3'))), await tab());
 check('thư mục: chấm xong -> 🔵', /^done\|/.test(await pollAs(ibItem('graded', 't4'))), await tab());
+const s5 = await sounds();
+check('âm báo thư mục: lỗi rồi xong', s5 === 'error,done', s5);
 await page.click('#ibCards .done-btn');
 await page.waitForFunction(() => !document.querySelector('#ibCards .card'));
 check('thư mục: bấm "✓ Xong" hết card -> tiêu đề thường', !/^\w+\|/.test(await tab()), await tab());
+await pollAs(ibItem('graded', 't4b', { id: 9002 }));
+const s6 = await sounds();
+check('âm báo thư mục: bài xong giữa 2 lần hỏi vẫn kêu', s6 === 'done', s6);
+await pollAs(ibItem('graded', 't4b', { id: 9002 }));
+check('âm báo thư mục: bài đã báo thì không kêu lại', await sounds() === '');
+await pollAs();
 await page.evaluate(() => { ibBefore = null; });
 check('thư mục: bài đã xong từ trước khi mở trang không tính', !/^\w+\|/.test(await pollAs(ibItem('graded', 't5'))) && !!(await page.$('#ibCards .card')), await tab());
 await pollAs();
