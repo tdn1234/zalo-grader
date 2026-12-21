@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Chấm bài tiếng Anh</title>
+<link rel="icon" id="favicon" href="data:,">
 <style>
   :root { --red:#d71920; --bg:#f6f7f9; --card:#fff; --muted:#667085; --line:#e4e7ec; --ok:#12805c; }
   * { box-sizing: border-box; }
@@ -147,6 +148,12 @@
   #clsMgrToggle:hover { background:#e0eaff; }
   button.copy-all { background:#eff8ff; border-color:#1570ef; color:#175cd3; font-weight:600; }
   button.copy-all:hover:not(:disabled) { background:#d1e9ff; }
+  #copyHelp { border:1px solid var(--line); border-radius:14px; padding:20px 22px; width:min(620px, 92vw); box-shadow:0 20px 50px rgba(16,24,40,.25); }
+  #copyHelp::backdrop { background:rgba(16,24,40,.45); }
+  #copyHelp h3 { margin:0 0 8px; }
+  #chCmdBox { display:flex; gap:8px; align-items:center; background:#101828; border-radius:8px; padding:10px 12px; }
+  #chCmdBox[hidden] { display:none; }
+  #chCmd { flex:1; color:#fff; font-size:13px; overflow-wrap:anywhere; user-select:all; }
   .copy-all-bottom { display:flex; justify-content:center; margin:18px 0; }
   .spinner { color:var(--muted); }
   .error { color:var(--red); }
@@ -261,6 +268,13 @@
   <div class="copy-all-bottom"><button class="copy-all" disabled title="Copy mọi ảnh kéo thả còn lỗi sai, dán một lần vào Zalo ra các ảnh rời">📋 Copy tất cả ảnh có lỗi</button></div>
 
 </main>
+<dialog id="copyHelp">
+  <h3 id="chTitle"></h3>
+  <p id="chText"></p>
+  <div id="chCmdBox"><code id="chCmd"></code><button id="chCopy">Copy lệnh</button></div>
+  <p class="muted" id="chNote"></p>
+  <div class="row"><button class="primary" id="chRetry">Thử lại</button><button id="chDownload">Tải ảnh về máy</button><span class="spacer"></span><button class="btn-close" id="chClose">✕ Đóng</button></div>
+</dialog>
 <div class="toast" id="toast"></div>
 <div class="drop-overlay" id="dropOverlay" hidden><div>Thả file vào đây để chấm</div></div>
 
@@ -411,20 +425,29 @@ function fillAnswerPanel() {
   updateTitle();
 }
 
-// Tiêu đề tab: trạng thái chấm + học sinh + lớp ở thanh trên, vd "Checking · Bin · k1.1 – Chấm bài tiếng Anh". "Không tên" thì chỉ ghi lớp.
+// Tiêu đề tab theo học sinh + lớp ở thanh trên, vd "Bin · k1.1 – Chấm bài tiếng Anh". "Không tên" thì chỉ ghi lớp.
+// Trạng thái chấm là chấm tròn màu trên icon của tab (cỡ chữ tiêu đề không chỉnh được, icon thì tự vẽ được); r = bán kính trên ô 32.
 const BASE_TITLE = document.title;
+const STATUS_COLOR = { checking: '#f5b800', error: '#e5252a', done: '#1d6fe8', '': '#c4c9d1' };
+function updateFavicon() {
+  const s = gradingStatus(), el = $('#favicon');
+  if (el.dataset.status === s) return;
+  el.dataset.status = s;
+  el.href = 'data:image/svg+xml,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><circle cx="16" cy="16" r="8" fill="${STATUS_COLOR[s]}"/></svg>`);
+}
 function updateTitle() {
   const s = $('#stuInp').value.trim();
-  const who = [gradingStatus(), ...(s ? [isNoName(s) ? '' : s, curClass()?.name] : [])].filter(Boolean).join(' · ');
+  const who = s ? [isNoName(s) ? '' : s, curClass()?.name].filter(Boolean).join(' · ') : '';
   document.title = who ? `${who} – ${BASE_TITLE}` : BASE_TITLE;
+  updateFavicon();
 }
 
-// Tính cả bài kéo thả, bài từ thư mục theo dõi (ibChecking, ibFailed) và lượt AI đọc đáp án
+// checking (vàng): đang chấm, error (đỏ): còn bài lỗi, done (xanh dương): xong hết, '' (xám): chưa chấm. Tính cả bài kéo thả, bài từ thư mục theo dõi (ibChecking, ibFailed) và lượt AI đọc đáp án
 function gradingStatus() {
   const states = $$('#cards .card, #ibCards .card').map(c => c._state);
-  if (ansReading > 0 || ibChecking || states.some(s => ['queued', 'grading', 'retrying'].includes(s))) return 'Checking';
-  if (ibFailed || states.includes('error')) return 'Error';
-  return states.includes('done') && !states.includes('waiting') ? 'Done' : '';
+  if (ansReading > 0 || ibChecking || states.some(s => ['queued', 'grading', 'retrying'].includes(s))) return 'checking';
+  if (ibFailed || states.includes('error')) return 'error';
+  return states.includes('done') && !states.includes('waiting') ? 'done' : '';
 }
 function setState(card, state) { card._state = state; updateTitle(); updateCopyAll(); }
 
@@ -1328,8 +1351,8 @@ function renderGrammar(card, d) {
 }
 
 // ---------- copy tất cả ảnh có lỗi ----------
-// Trình duyệt chỉ copy được 1 ảnh mỗi lần, nên gửi ảnh cho chương trình chạy ngoài Docker (copy-anh/copy_helper.py)
-// để nó đưa danh sách file vào clipboard: dán một lần vào Zalo ra các ảnh rời. Chưa cài thì tải các ảnh về.
+// Trình duyệt chỉ copy được 1 ảnh mỗi lần, nên gửi ảnh cho chương trình chạy ngoài Docker (copy-anh/copy_helper.py, .ps1)
+// để nó đưa danh sách file vào clipboard: dán một lần vào Zalo ra các ảnh rời. Chưa cài thì hiện hộp hướng dẫn (#copyHelp).
 const COPY_HELPER = 'http://127.0.0.1:8765/copy';
 // card mới nằm trên cùng -> đảo lại để bài thả trước đứng trước
 const errorCards = () => uploadCards().filter(c => c._state === 'done' && c._kind === 'grammar' && c._errCanvas?.()).reverse();
@@ -1338,30 +1361,58 @@ function updateCopyAll() {
   $$('.copy-all').forEach(b => { b.disabled = !n || copyingAll; b.textContent = copyingAll ? 'Đang copy…' : `📋 Copy tất cả ảnh có lỗi${n ? ` (${n} ảnh)` : ''}`; });
 }
 let copyingAll = false;
-async function copyAllImages() {
+const imageName = card => { const s = $('.student', card).value.trim(); return !s || isNoName(s) ? 'bai' : s; };
+async function copyAllImages(asked = false) {
   const cards = errorCards(); if (!cards.length || copyingAll) return;
   const names = [...new Set(cards.map(c => $('.student', c).value.trim()))];
-  if (names.length > 1 && !confirm(`${cards.length} ảnh này của nhiều học sinh: ${names.join(', ')}. Vẫn copy chung?`)) return;
+  if (!asked && names.length > 1 && !confirm(`${cards.length} ảnh này của nhiều học sinh: ${names.join(', ')}. Vẫn copy chung?`)) return;
   if (cards.length === 1) { $('.copy-img', cards[0]).click(); return; }   // 1 ảnh: trình duyệt tự copy được
   copyingAll = true; updateCopyAll();
-  const urls = cards.map(c => c._errCanvas().toDataURL('image/jpeg', 0.95));
-  const images = urls.map((u, i) => ({ name: isNoName($('.student', cards[i]).value) ? 'bai' : $('.student', cards[i]).value.trim(), data: u.split(',')[1] }));
   try {
+    const images = cards.map(c => ({ name: imageName(c), data: c._errCanvas().toDataURL('image/jpeg', 0.95).split(',')[1] }));
     let r;
     try { r = await fetch(COPY_HELPER, { ...sendJson('POST', { images }), signal: AbortSignal.timeout(30000) }); }
-    catch { throw new Error('Chưa chạy chương trình copy nhiều ảnh (xem README, mục "Copy tất cả ảnh")'); }
-    if (!r.ok) throw new Error('Không copy được: ' + ((await r.json().catch(() => ({}))).detail || r.status));
+    catch { showCopyHelp(); return; }
+    if (!r.ok) { showCopyHelp((await r.json().catch(() => ({}))).detail || 'lỗi ' + r.status); return; }
     toast(`Đã copy ${cards.length} ảnh, dán vào Zalo bằng Ctrl+V`, 3000);
-  } catch (e) {
-    toast(`${e.message}. Đang tải ${cards.length} ảnh về máy để bạn chọn và dán.`, 7000);
-    for (const [i, u] of urls.entries()) {
-      const a = document.createElement('a');
-      a.download = `${String(i + 1).padStart(2, '0')}_${images[i].name}_da_sua.jpg`; a.href = u; a.click();
-      await new Promise(ok => setTimeout(ok, 300));   // bấm dồn dập thì Chrome bỏ bớt file
-    }
   } finally { copyingAll = false; updateCopyAll(); }
 }
-$$('.copy-all').forEach(b => { b.onclick = copyAllImages; });
+async function downloadAllImages() {
+  const cards = errorCards();
+  toast(`Đang tải ${cards.length} ảnh về máy. Chọn các ảnh trong thư mục tải xuống, Ctrl+C rồi Ctrl+V vào Zalo.`, 7000);
+  for (const [i, c] of cards.entries()) {
+    const a = document.createElement('a');
+    a.download = `${String(i + 1).padStart(2, '0')}_${imageName(c)}_da_sua.jpg`;
+    a.href = c._errCanvas().toDataURL('image/jpeg', 0.95); a.click();
+    await new Promise(ok => setTimeout(ok, 300));   // bấm dồn dập thì Chrome bỏ bớt file
+  }
+}
+// Lệnh cài chương trình copy theo hệ điều hành; null = chưa hỗ trợ (Mac, điện thoại)
+function copyInstall(platform = navigator.userAgentData?.platform || navigator.platform) {
+  if (/^win/i.test(platform)) return { cmd: 'powershell -ExecutionPolicy Bypass -File copy-anh\\install.ps1',
+    how: 'Mở thư mục mã nguồn của app (có file docker-compose.yml), bấm vào thanh địa chỉ, gõ powershell rồi Enter. Dán lệnh sau vào cửa sổ vừa mở, Enter:' };
+  if (/^linux/i.test(platform) && !/android/i.test(navigator.userAgent)) return { cmd: './copy-anh/install.sh',
+    how: 'Mở terminal tại thư mục mã nguồn của app (có file docker-compose.yml) và chạy lệnh:' };
+  return null;
+}
+// error: chương trình có chạy nhưng báo lỗi; không có error: không gọi được chương trình
+function showCopyHelp(error = '') {
+  const inst = copyInstall();
+  $('#chTitle').textContent = error ? 'Không copy được ảnh' : 'Chưa cài chương trình copy nhiều ảnh';
+  $('#chText').textContent = error || (inst ? inst.how : 'Máy này chưa có chương trình copy nhiều ảnh (chỉ có cho Windows và Linux). Hãy bấm "Tải ảnh về máy", chọn các ảnh vừa tải, copy rồi dán vào Zalo.');
+  $('#chCmdBox').hidden = !!error || !inst;
+  $('#chCmd').textContent = inst?.cmd || '';
+  $('#chNote').textContent = !error && inst ? 'Chỉ cần cài một lần trên mỗi máy, sau đó tự chạy khi đăng nhập. Thấy "Đã cài và đang chạy." thì bấm Thử lại. Đã cài mà vẫn thấy hộp này thì chạy lại lệnh trên.' : '';
+  $('#chRetry').hidden = !error && !inst;
+  if (!$('#copyHelp').open) $('#copyHelp').showModal();
+}
+$('#chClose').onclick = () => $('#copyHelp').close();
+$('#chRetry').onclick = () => { $('#copyHelp').close(); copyAllImages(true); };
+$('#chDownload').onclick = () => { $('#copyHelp').close(); downloadAllImages(); };
+$('#chCopy').onclick = () => navigator.clipboard.writeText($('#chCmd').textContent)
+  .then(() => { $('#chCopy').textContent = '✓ Đã copy'; setTimeout(() => { $('#chCopy').textContent = 'Copy lệnh'; }, 1500); },
+    () => getSelection().selectAllChildren($('#chCmd')));
+$$('.copy-all').forEach(b => { b.onclick = () => copyAllImages(); });
 
 // ---------- lưu kết quả vào đáp án ngữ pháp của lớp ----------
 // Kết quả chấm chỉ có câu sai, nên bấm nút mới gọi AI đọc lại ảnh để lập đáp án đầy đủ; giáo viên xem, sửa rồi mới lưu.
@@ -1579,7 +1630,7 @@ async function pollInbox() {
 $('#ibToggle').onclick = () => inboxAction(ibRunning ? '/api/inbox/stop' : '/api/inbox/start');
 pollInbox();
 // Chỉ hỏi server khi đang quét hoặc còn bài đang chấm dở; đang dừng thì không làm gì.
-// Tab bị ẩn vẫn hỏi, để tiêu đề trang đổi Checking / Done khi giáo viên đang ở tab khác.
+// Tab bị ẩn vẫn hỏi, để icon của tab đổi màu khi giáo viên đang ở tab khác.
 setInterval(() => { if (ibRunning || ibBusy) pollInbox(); }, 5000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) pollInbox(); });
 // classes.json có thể vừa đổi (git pull): nạp lại danh sách lớp khi quay lại tab, trừ khi đang sửa đáp án dở

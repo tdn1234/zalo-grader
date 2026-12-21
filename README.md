@@ -50,15 +50,27 @@ Nếu muốn thử giao diện mà chưa có key, đặt `MOCK_GEMINI=1` trong f
 9. **Thư mục theo dõi (không cần kéo thả):** xem mục bên dưới.
 10. **Lịch sử chấm:** mở mục "Lịch sử chấm" để lọc theo loại bài, lớp, hoặc tìm theo tên học sinh hay tên file. Bấm **Mở** để xem lại và copy.
 
-## Copy tất cả ảnh (Linux)
+## Copy tất cả ảnh (Windows / Linux)
 
-Trình duyệt chỉ cho copy mỗi lần 1 ảnh, nên cần một chương trình nhỏ chạy ngoài Docker. Cài một lần trên mỗi máy (không cần sudo), sau đó tự chạy khi đăng nhập:
+Trình duyệt chỉ cho copy mỗi lần 1 ảnh, nên cần một chương trình nhỏ chạy ngoài Docker. Cài một lần trên mỗi máy (không cần quyền admin / sudo), sau đó tự chạy khi đăng nhập. Chưa cài mà bấm nút copy thì trang hiện hộp hướng dẫn kèm lệnh.
+
+**Windows:** mở thư mục mã nguồn (có file `docker-compose.yml`), bấm vào thanh địa chỉ, gõ `powershell` rồi Enter, sau đó chạy:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File copy-anh\install.ps1
+# gỡ: powershell -ExecutionPolicy Bypass -File copy-anh\install.ps1 -Remove
+```
+
+**Linux:**
 
 ```bash
 ./copy-anh/install.sh             # gỡ: ./copy-anh/install.sh --remove
 ```
 
-Chương trình chỉ nhận ảnh từ trang `http://localhost:8000` trên chính máy này. Ảnh tạm nằm trong `~/.cache/zalo-grader-copy` (giữ 3 lần copy gần nhất, xoá hết mỗi lần chương trình khởi động). Di chuyển thư mục mã nguồn thì chạy lại lệnh cài. Nếu chương trình chưa chạy (hoặc dùng Windows / Mac), nút sẽ tải các ảnh về máy để bạn chọn và dán.
+- Chương trình chỉ nhận ảnh từ trang `http://localhost:8000` trên chính máy này.
+- Ảnh tạm nằm trong `%LOCALAPPDATA%\zalo-grader-copy\anh` (Windows) hoặc `~/.cache/zalo-grader-copy` (Linux): giữ 3 lần copy gần nhất, xoá hết mỗi lần chương trình khởi động.
+- Chạy lại lệnh cài khi file trong `copy-anh/` có bản mới, hoặc (Linux) khi di chuyển thư mục mã nguồn.
+- Máy Mac chưa có chương trình này: bấm **Tải ảnh về máy** trong hộp hướng dẫn, rồi chọn các ảnh, copy và dán vào Zalo.
 
 ## Thư mục theo dõi
 
@@ -110,5 +122,5 @@ app/grammar.py     chuẩn hoá ảnh (xoay theo EXIF, thu nhỏ) rồi gọi Ge
 app/gemini.py      gọi Gemini với đầu ra JSON, tự thử lại khi gặp lỗi 429/503
 app/prompts.py     prompt (sửa file này để đổi cách nhận xét)
 app/static/        giao diện, vẽ khung đỏ trên canvas
-copy-anh/          chương trình chạy ngoài Docker: đưa nhiều ảnh vào clipboard (Linux)
+copy-anh/          chương trình chạy ngoài Docker: đưa nhiều ảnh vào clipboard (Windows, Linux)
 ```
