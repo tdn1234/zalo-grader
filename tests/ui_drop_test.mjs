@@ -412,12 +412,24 @@ check('đã tick: chấm xong tự mở ô đáp án để xem, chưa lưu; bài
   && await page.$eval('#cards .card:first-child .ans-box', b => b.hidden) && await page.inputValue('#ansGrammar') === ansBefore, `${keyRequests} lượt đọc`);
 
 // ---- tiêu đề trang ----
-check('tiêu đề: "Không tên" thì chỉ ghi lớp', await page.title() === 'Lop DA – Chấm bài tiếng Anh', await page.title());
+check('tiêu đề: "Không tên" thì chỉ ghi lớp', await page.title() === 'Done · Lop DA – Chấm bài tiếng Anh', await page.title());
 await page.fill('#stuInp', 'Bin');
-check('tiêu đề có tên học sinh + lớp', await page.title() === 'Bin · Lop DA – Chấm bài tiếng Anh', await page.title());
+check('tiêu đề có tên học sinh + lớp', await page.title() === 'Done · Bin · Lop DA – Chấm bài tiếng Anh', await page.title());
 await page.fill('#stuInp', '');
-check('chưa chọn học sinh: tiêu đề gốc', await page.title() === 'Chấm bài tiếng Anh', await page.title());
+check('chưa chọn học sinh: chỉ có trạng thái', await page.title() === 'Done – Chấm bài tiếng Anh', await page.title());
 await page.fill('#stuInp', 'Không tên');
+await addImage('cho-cham.png');
+check('thả thêm bài chưa chấm: bỏ "Done"', await page.title() === 'Lop DA – Chấm bài tiếng Anh', await page.title());
+await page.click('#clear');
+check('xoá hết card: tiêu đề thường', await page.title() === 'Lop DA – Chấm bài tiếng Anh', await page.title());
+// ghi lại mọi lần tiêu đề đổi trạng thái
+await page.evaluate(() => {
+  window.titleLog = [];
+  new MutationObserver(() => { const s = document.title.match(/^(Checking|Done|Error)/)?.[0] || '-'; if (titleLog.at(-1) !== s) titleLog.push(s); })
+    .observe(document.querySelector('title'), { childList: true });
+});
+const titles = () => page.evaluate(() => titleLog.splice(0).join(' > '));
+const titleIs = s => page.waitForFunction(s => document.title.startsWith(s + ' '), s, { timeout: 20000 });
 
 // ---- tự thử lại khi lỗi: 1, 3, 5 giây rồi dừng ----
 const times = []; let failures = Infinity, failBody = { detail: 'AI bận', retryable: true };
@@ -429,18 +441,24 @@ await page.route('**/api/grammar', async route => {
 const gradeOne = async name => { await page.click('#clear'); times.length = 0; await addImage(name); await page.click('#startBtn'); };
 await gradeOne('loi-mai.png');
 await page.waitForSelector('#cards .retry-info');
+check('tiêu đề khi chờ tự thử lại: Checking', /^Checking · /.test(await page.title()), await page.title());
 check('lỗi tạm thời: báo đang tự thử lại lần 1/3', /AI bận[\s\S]*lần 1\/3/.test(await page.textContent('#cards .card .body')));
 await page.screenshot({ path: path.join(process.env.SHOT_DIR || tmp, 'retry.png') });
 await page.waitForFunction(() => document.querySelector('#cards .card')._state === 'error', null, { timeout: 20000 });
 const gaps = times.slice(1).map((t, i) => (t - times[i]) / 1000);
 check('thử lại sau 1, 3, 5 giây rồi dừng, nhắc chấm lại bằng tay', gaps.length === 3 && [1, 3, 5].every((s, i) => gaps[i] >= s - 0.1 && gaps[i] < s + 1.5)
   && /Đã tự thử lại 3 lần/.test(await page.textContent('#cards .card .body')) && /1\/1/.test(await page.textContent('#counter')), gaps.join(', '));
+const titlesRetry = await titles();
+check('tiêu đề: Checking suốt các lần thử lại rồi Error', /^(- > )?Checking > Error$/.test(titlesRetry), titlesRetry);
 failures = 1; times.length = 0;
 await page.click('#cards .retry');
 await page.waitForSelector('#cards .retry-now');
 await page.click('#cards .retry-now');
 await page.waitForSelector('#cards canvas', { timeout: 15000 });
 check('chấm lại bằng tay: được thử lại từ đầu, "Thử lại ngay" chấm được', times.length === 2 && /2\/2/.test(await page.textContent('#counter')), await page.textContent('#counter'));
+await titleIs('Done');
+const titlesAgain = await titles();
+check('tiêu đề khi chấm lại + thử lại: Checking rồi Done', titlesAgain === 'Checking > Done', titlesAgain);
 failures = Infinity; failBody = { detail: 'Hết lượt cả ngày', retryable: false };
 await gradeOne('het-luot.png');
 await page.waitForFunction(() => document.querySelector('#cards .card')._state === 'error');
@@ -461,10 +479,78 @@ await gradeOne('doc-dap-an-loi.png');
 await page.waitForSelector('#cards .save-ans:not([disabled])', { timeout: 15000 });
 await page.click('#cards .save-ans');
 await page.waitForFunction(() => /thử lại lần 1\/3/.test(document.querySelector('#cards .save-ans').textContent));
+check('tiêu đề khi AI đọc đáp án: Checking', /^Checking · /.test(await page.title()), await page.title());
 check('đọc đáp án lỗi: tự thử lại, vẫn tính là đang bận', await page.evaluate(() => pageBusy()));
 await page.waitForSelector('#cards .ans-box:not([hidden])', { timeout: 15000 });
 check('đọc đáp án được sau khi thử lại, hết bận', keyFails < 0 && await page.evaluate(() => !pageBusy()));
+await titleIs('Done');
 await page.unroute('**/answer-key');
+
+// ---- copy tất cả ảnh có lỗi (giả lập chương trình copy-anh/copy_helper.py) ----
+const copyBtns = () => page.$$eval('.copy-all', b => b.map(x => x.textContent + (x.disabled ? ' [mờ]' : '')).join('|'));
+await page.click('#clear');
+check('chưa có ảnh lỗi: hai nút copy tất cả bị mờ', await copyBtns() === '📋 Copy tất cả ảnh có lỗi [mờ]|📋 Copy tất cả ảnh có lỗi [mờ]', await copyBtns());
+await page.fill('#stuInp', 'Bin');
+for (const n of ['c1.png', 'c2.png', 'c3.png']) await addImage(n);
+await page.click('#startBtn');
+await page.waitForFunction(() => /\(3 ảnh\)/.test(document.querySelector('.copy-all').textContent), null, { timeout: 15000 });
+check('nút ở đầu và cuối trang ghi đúng số ảnh', await copyBtns() === '📋 Copy tất cả ảnh có lỗi (3 ảnh)|📋 Copy tất cả ảnh có lỗi (3 ảnh)'
+  && await page.evaluate(() => { const [a, b] = document.querySelectorAll('.copy-all'); return !!a.closest('#stickyTop') && b.getBoundingClientRect().top > document.querySelector('#history').getBoundingClientRect().top; }));
+let sent = null, helperUp = true;
+await page.route('http://127.0.0.1:8765/copy', route => {
+  if (!helperUp) return route.abort();
+  sent = route.request().postDataJSON().images;
+  return route.fulfill({ json: { count: sent.length }, headers: { 'Access-Control-Allow-Origin': BASE } });
+});
+const expected = await page.$$eval('#cards .card canvas', c => c.map(x => x.toDataURL('image/jpeg', 0.95).split(',')[1]).reverse());
+await page.click('.copy-all >> nth=1');
+await page.waitForFunction(() => /Đã copy 3 ảnh/.test(document.querySelector('#toast').textContent));
+check('gửi đủ ảnh đã sửa, bài thả trước đứng trước', sent.length === 3 && sent.every((s, i) => s.data === expected[i] && s.name === 'Bin'));
+for (const b of await page.$$('#cards .card:first-child .corr input[type=checkbox]')) await b.uncheck();
+check('ảnh bỏ chọn hết lỗi thì không tính', /\(2 ảnh\)/.test(await copyBtns()), await copyBtns());
+await page.fill('#cards .card:last-child .student', 'Na');
+let askedNames = '';
+page.once('dialog', d => { askedNames = d.message(); d.dismiss(); });
+sent = null;
+await page.click('.copy-all >> nth=0');
+await page.waitForTimeout(300);
+check('nhiều học sinh: hỏi lại, bấm Huỷ thì không copy', /Na, Bin/.test(askedNames) && sent === null, askedNames);
+await page.fill('#stuInp', 'Bin');
+helperUp = false;
+const files = []; const onDownload = d => files.push(d.suggestedFilename());
+page.on('download', onDownload);
+await page.click('.copy-all >> nth=0');
+await page.waitForTimeout(1500);
+page.off('download', onDownload);
+check('chưa chạy chương trình copy: tải các ảnh về, báo rõ', files.sort().join() === '01_Bin_da_sua.jpg,02_Bin_da_sua.jpg' && /Chưa chạy chương trình copy/.test(await page.textContent('#toast')), files.join());
+await page.unroute('http://127.0.0.1:8765/copy');
+await page.evaluate(() => window.scrollTo(0, 0));
+await page.screenshot({ path: path.join(process.env.SHOT_DIR || tmp, 'copy-all.png') });
+await page.fill('#stuInp', 'Không tên');
+
+// ---- tiêu đề theo thư mục theo dõi (giả lập /api/inbox) ----
+const resultId = await page.$eval('#cards .card', c => c._resultId);
+await page.click('#clear');
+let ibItems = [];
+await page.route('**/api/inbox', route => {
+  const counts = {}; ibItems.forEach(i => { counts[i.status] = (counts[i.status] || 0) + 1; });
+  return route.fulfill({ json: { running: true, stop_at: null, dir: 'x', max_age_days: 3, counts, items: ibItems } });
+});
+await page.route('**/api/inbox/*/done', route => { ibItems = []; return route.fulfill({ json: { ok: true } }); });
+const ibItem = (status, updated_at, more = {}) => ({ id: 9001, path: 'Lop DA/a.png', class_name: 'Lop DA', class_known: true, error: '', result_id: resultId, status, updated_at, ...more });
+const pollAs = async (...items) => { ibItems = items; await page.evaluate(() => pollInbox()); return page.title(); };
+check('thư mục: bài đang chờ -> Checking', /^Checking · /.test(await pollAs(ibItem('pending', 't1'))), await page.title());
+check('thư mục: bài lỗi -> Error', /^Error · /.test(await pollAs(ibItem('error', 't2', { error: 'hỏng' }))), await page.title());
+check('thư mục: đang chấm -> Checking', /^Checking · /.test(await pollAs(ibItem('grading', 't3'))), await page.title());
+check('thư mục: chấm xong -> Done', /^Done · /.test(await pollAs(ibItem('graded', 't4'))), await page.title());
+await page.click('#ibCards .done-btn');
+await page.waitForFunction(() => !document.querySelector('#ibCards .card'));
+check('thư mục: bấm "✓ Xong" hết card -> tiêu đề thường', !/^(Checking|Done|Error)/.test(await page.title()), await page.title());
+await page.evaluate(() => { ibBefore = null; });
+check('thư mục: bài đã xong từ trước khi mở trang không tính', !/^(Checking|Done|Error)/.test(await pollAs(ibItem('graded', 't5'))) && !!(await page.$('#ibCards .card')), await page.title());
+await pollAs();
+await page.unroute('**/api/inbox'); await page.unroute('**/api/inbox/*/done');
+await page.evaluate(() => pollInbox());
 
 // ---- hỏi lại khi tải lại trang ----
 const tryReload = async () => {

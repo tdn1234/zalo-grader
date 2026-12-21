@@ -38,6 +38,7 @@ Nếu muốn thử giao diện mà chưa có key, đặt `MOCK_GEMINI=1` trong f
    - Ảnh **không có lỗi** chỉ hiện ảnh đã upload và dòng **✓ Không có lỗi** (vẫn có Copy ảnh / Tải ảnh), không có nhận xét.
    - Nếu có tên học sinh và còn lỗi cần sửa, tên được ghi trong khung đỏ ở chỗ trống trên ảnh (không đè lên chữ; ảnh kín chữ thì thêm dải trắng phía trên). Bỏ tick **Ghi tên lên ảnh** nếu không muốn.
    - Bấm **Copy ảnh đã sửa** rồi dán vào Zalo bằng Ctrl+V, hoặc bấm **Tải ảnh**.
+   - **📋 Copy tất cả ảnh có lỗi** (đầu và cuối trang): copy mọi ảnh kéo thả còn lỗi, Ctrl+V một lần vào Zalo Web ra các ảnh rời. Cần cài thêm một lần, xem mục "Copy tất cả ảnh".
 5. **Đáp án:** chọn lớp ở ô "Lớp", bấm **✎ Sửa đáp án**, dán đáp án video và/hoặc ngữ pháp mới nhất (tự lưu). Đáp án ngữ pháp có thể chỉ ghi một phần, ví dụ `1. goes  2. an`.
    - **Lấy đáp án từ bài đã chấm:** với ảnh rõ, đầy đủ, bấm **💾 Lưu vào đáp án** trên card. AI đọc lại ảnh (tốn 1 lượt gọi) và lập đáp án đầy đủ, có tính cả những chỗ bạn đã sửa. Bạn **kiểm tra, sửa** rồi bấm Lưu: đáp án được thêm vào cuối đáp án ngữ pháp của lớp, mỗi bài bắt đầu bằng dòng `### Tên bài`. Dùng được cả với bài "Không tên". Bài cũ không còn dùng thì nên xoá bớt trong **✎ Sửa đáp án** cho đỡ tốn token.
 6. **Quản lý lớp và học sinh:** bấm **👥 Lớp & học sinh** cạnh ô "Lớp:". Bên trái là danh sách lớp: gõ tên lớp mới rồi Enter để thêm, ✎ để đổi tên, 🗑 để xoá. Bấm tên một lớp để sửa danh sách học sinh ở bên phải (mỗi dòng một học sinh) rồi bấm **Lưu danh sách**. Học sinh được lưu bằng **nickname: chỉ giữ từ đầu tiên** của mỗi dòng ("Bin Nguyễn" → "Bin"); trong một lớp không được trùng nickname.
@@ -48,6 +49,16 @@ Nếu muốn thử giao diện mà chưa có key, đặt `MOCK_GEMINI=1` trong f
 8. **Kết quả đã lưu:** nếu card ghi "lấy từ bộ nhớ" nghĩa là bài này đã chấm rồi, không tốn token. Muốn Gemini chấm mới thì bấm **Chấm lại**. Những gì bạn sửa (nhận xét, lỗi bỏ chọn, đáp án đỏ) được tự lưu.
 9. **Thư mục theo dõi (không cần kéo thả):** xem mục bên dưới.
 10. **Lịch sử chấm:** mở mục "Lịch sử chấm" để lọc theo loại bài, lớp, hoặc tìm theo tên học sinh hay tên file. Bấm **Mở** để xem lại và copy.
+
+## Copy tất cả ảnh (Linux)
+
+Trình duyệt chỉ cho copy mỗi lần 1 ảnh, nên cần một chương trình nhỏ chạy ngoài Docker. Cài một lần trên mỗi máy (không cần sudo), sau đó tự chạy khi đăng nhập:
+
+```bash
+./copy-anh/install.sh             # gỡ: ./copy-anh/install.sh --remove
+```
+
+Chương trình chỉ nhận ảnh từ trang `http://localhost:8000` trên chính máy này. Ảnh tạm nằm trong `~/.cache/zalo-grader-copy` (giữ 3 lần copy gần nhất, xoá hết mỗi lần chương trình khởi động). Di chuyển thư mục mã nguồn thì chạy lại lệnh cài. Nếu chương trình chưa chạy (hoặc dùng Windows / Mac), nút sẽ tải các ảnh về máy để bạn chọn và dán.
 
 ## Thư mục theo dõi
 
@@ -99,4 +110,5 @@ app/grammar.py     chuẩn hoá ảnh (xoay theo EXIF, thu nhỏ) rồi gọi Ge
 app/gemini.py      gọi Gemini với đầu ra JSON, tự thử lại khi gặp lỗi 429/503
 app/prompts.py     prompt (sửa file này để đổi cách nhận xét)
 app/static/        giao diện, vẽ khung đỏ trên canvas
+copy-anh/          chương trình chạy ngoài Docker: đưa nhiều ảnh vào clipboard (Linux)
 ```

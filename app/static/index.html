@@ -145,6 +145,9 @@
   #ansToggle.has-ans:hover { background:#fee4e2; }
   #clsMgrToggle { background:#eef4ff; border-color:#6172f3; color:#3538cd; font-weight:600; }
   #clsMgrToggle:hover { background:#e0eaff; }
+  button.copy-all { background:#eff8ff; border-color:#1570ef; color:#175cd3; font-weight:600; }
+  button.copy-all:hover:not(:disabled) { background:#d1e9ff; }
+  .copy-all-bottom { display:flex; justify-content:center; margin:18px 0; }
   .spinner { color:var(--muted); }
   .error { color:var(--red); }
   .msg { width:100%; min-height:120px; resize:vertical; }
@@ -224,6 +227,7 @@
   <div class="toolbar">
     <span id="counter"></span><span id="tokens"></span>
     <button id="startBtn" class="primary" disabled title="Gửi các bài đang chờ cho AI chấm">▶ Bắt đầu chấm</button>
+    <button class="copy-all" disabled title="Copy mọi ảnh kéo thả còn lỗi sai, dán một lần vào Zalo ra các ảnh rời">📋 Copy tất cả ảnh có lỗi</button>
     <button id="clear">Xoá tất cả</button>
   </div>
   </div>
@@ -253,6 +257,8 @@
     <table class="htable"><thead><tr><th>Ngày chấm</th><th>Loại</th><th>Lớp</th><th>Học sinh / file</th><th>Tóm tắt</th><th></th></tr></thead>
       <tbody id="hBody"></tbody></table>
   </details>
+
+  <div class="copy-all-bottom"><button class="copy-all" disabled title="Copy mọi ảnh kéo thả còn lỗi sai, dán một lần vào Zalo ra các ảnh rời">📋 Copy tất cả ảnh có lỗi</button></div>
 
 </main>
 <div class="toast" id="toast"></div>
@@ -405,13 +411,22 @@ function fillAnswerPanel() {
   updateTitle();
 }
 
-// Tiêu đề tab theo học sinh + lớp ở thanh trên, vd "Bin · k1.1 – Chấm bài tiếng Anh". "Không tên" thì chỉ ghi lớp.
+// Tiêu đề tab: trạng thái chấm + học sinh + lớp ở thanh trên, vd "Checking · Bin · k1.1 – Chấm bài tiếng Anh". "Không tên" thì chỉ ghi lớp.
 const BASE_TITLE = document.title;
 function updateTitle() {
   const s = $('#stuInp').value.trim();
-  const who = s ? [isNoName(s) ? '' : s, curClass()?.name].filter(Boolean).join(' · ') : '';
+  const who = [gradingStatus(), ...(s ? [isNoName(s) ? '' : s, curClass()?.name] : [])].filter(Boolean).join(' · ');
   document.title = who ? `${who} – ${BASE_TITLE}` : BASE_TITLE;
 }
+
+// Tính cả bài kéo thả, bài từ thư mục theo dõi (ibChecking, ibFailed) và lượt AI đọc đáp án
+function gradingStatus() {
+  const states = $$('#cards .card, #ibCards .card').map(c => c._state);
+  if (ansReading > 0 || ibChecking || states.some(s => ['queued', 'grading', 'retrying'].includes(s))) return 'Checking';
+  if (ibFailed || states.includes('error')) return 'Error';
+  return states.includes('done') && !states.includes('waiting') ? 'Done' : '';
+}
+function setState(card, state) { card._state = state; updateTitle(); updateCopyAll(); }
 
 function updateAnsInfo() {
   const c = curClass();
@@ -773,7 +788,7 @@ const uploadCards = () => $$('#cards .card').filter(c => c._source === 'upload')
 const waitingCards = () => uploadCards().filter(c => c._state === 'waiting');
 
 function setWaiting(card) {
-  card._state = 'waiting';
+  setState(card, 'waiting');
   $('.body', card).innerHTML = '<div class="spinner waiting">Chờ chấm · bấm "▶ Bắt đầu chấm" khi đã chọn xong lớp và tên học sinh</div>';
   if (card._kind === 'grammar') wantAnswerOption(card);
 }
@@ -800,6 +815,7 @@ function updateStartBtn() {
   const n = waitingCards().length, b = $('#startBtn');
   b.disabled = !n;
   b.textContent = n ? `▶ Bắt đầu chấm (${n} bài)` : '▶ Bắt đầu chấm';
+  updateTitle(); updateCopyAll();
 }
 
 $('#startBtn').addEventListener('click', async () => {
@@ -834,7 +850,7 @@ $('#stuInp').addEventListener('input', e => syncStudent(e.target.value));
 
 function enqueue(card, force) {
   cancelRetry(card);
-  card._state = 'queued';
+  setState(card, 'queued');
   $('.body', card).innerHTML = '<div class="spinner">Đang chờ…</div>';
   total++; updateCounter();
   queue.push({ card, force });
@@ -854,14 +870,14 @@ function pump() {
 const RETRY_DELAYS = [1, 3, 5];   // giây; hết 3 lần thì dừng, giáo viên bấm "Chấm lại"
 function scheduleRetry(job, message) {
   const { card } = job, n = job.tries = (job.tries || 0) + 1;
-  card._state = 'retrying';
+  setState(card, 'retrying');
   $('.body', card).innerHTML = `<div class="error">${esc(message)}</div>
     <div class="row"><span class="waiting retry-info"></span><button class="retry-now">Thử lại ngay</button></div>`;
   let left = RETRY_DELAYS[n - 1];
   const show = () => { $('.retry-info', card).textContent = `Tự thử lại lần ${n}/${RETRY_DELAYS.length} sau ${left} giây…`; };
   const go = () => {
     clearInterval(card._retryTimer); card._retryTimer = null;
-    card._state = 'queued';
+    setState(card, 'queued');
     $('.body', card).innerHTML = '<div class="spinner">Đang chờ…</div>';
     queue.unshift(job); pump();
   };
@@ -884,7 +900,7 @@ window.addEventListener('beforeunload', e => { if (pageBusy()) { e.preventDefaul
 
 async function grade(job) {
   const { card, force } = job;
-  card._state = 'grading';
+  setState(card, 'grading');
   await saveAnswers();   // server chấm theo đáp án đã lưu -> lưu xong rồi mới gửi bài
   const body = $('.body', card);
   body.innerHTML = '<div class="spinner">Đang chấm…</div>';
@@ -898,7 +914,7 @@ async function grade(job) {
   try {
     const data = await api(`/api/${card._kind}`, { method: 'POST', body: fd });
     showResult(card, data);
-    card._state = 'done';
+    setState(card, 'done');
     if ($('#history').open) loadHistory();
     loadModels();
   } catch (e) {
@@ -906,7 +922,7 @@ async function grade(job) {
       scheduleRetry(job, e.message);
     } else {
       body.innerHTML = `<div class="error">${esc(e.message)}</div>${job.tries ? `<p class="muted">Đã tự thử lại ${job.tries} lần. Bấm "Chấm lại" để chấm bằng tay.</p>` : ''}`;
-      card._state = 'error';
+      setState(card, 'error');
     }
     loadModels();
   } finally {
@@ -936,7 +952,7 @@ function createCard({ file, kind, name, classId = '', className = '', student = 
   $('.retry', card).onclick = () => { if (ensureStudent([card])) enqueue(card, true); };
   $('.remove', card).onclick = () => { cancelRetry(card); card.remove(); updateStartBtn(); };
   if (card._source === 'inbox') $('.done-btn', card).onclick = async () => {
-    try { await api(`/api/inbox/${inboxId}/done`, { method: 'POST' }); card.remove(); ibShown.delete(inboxId); }
+    try { await api(`/api/inbox/${inboxId}/done`, { method: 'POST' }); card.remove(); ibShown.delete(inboxId); updateTitle(); }
     catch (e) { toast(e.message); }
   };
   card._saveStudent = debounce(() => {
@@ -1174,11 +1190,14 @@ function renderGrammar(card, d) {
   img.src = d.image;
 
   card._redraw = draw;
+  // canvas để copy tất cả: chỉ khi ảnh đã vẽ và còn lỗi được chọn
+  card._errCanvas = () => canvas.isConnected && img.complete && img.naturalWidth && state.some(c => c.on) ? canvas : null;
   $('.name-on', body).onchange = draw;
   let inkGrid = null;   // lưới ô có nét chữ của ảnh gốc, tính 1 lần
 
   function draw() {
     if (!img.complete || !img.naturalWidth || !canvas.isConnected) return;
+    updateCopyAll();
     const W = img.naturalWidth, H = img.naturalHeight;
     const ctx = canvas.getContext('2d');
     const lw = Math.max(2, Math.round(W / 350)), pad = lw * 2;
@@ -1308,6 +1327,42 @@ function renderGrammar(card, d) {
   };
 }
 
+// ---------- copy tất cả ảnh có lỗi ----------
+// Trình duyệt chỉ copy được 1 ảnh mỗi lần, nên gửi ảnh cho chương trình chạy ngoài Docker (copy-anh/copy_helper.py)
+// để nó đưa danh sách file vào clipboard: dán một lần vào Zalo ra các ảnh rời. Chưa cài thì tải các ảnh về.
+const COPY_HELPER = 'http://127.0.0.1:8765/copy';
+// card mới nằm trên cùng -> đảo lại để bài thả trước đứng trước
+const errorCards = () => uploadCards().filter(c => c._state === 'done' && c._kind === 'grammar' && c._errCanvas?.()).reverse();
+function updateCopyAll() {
+  const n = errorCards().length;
+  $$('.copy-all').forEach(b => { b.disabled = !n || copyingAll; b.textContent = copyingAll ? 'Đang copy…' : `📋 Copy tất cả ảnh có lỗi${n ? ` (${n} ảnh)` : ''}`; });
+}
+let copyingAll = false;
+async function copyAllImages() {
+  const cards = errorCards(); if (!cards.length || copyingAll) return;
+  const names = [...new Set(cards.map(c => $('.student', c).value.trim()))];
+  if (names.length > 1 && !confirm(`${cards.length} ảnh này của nhiều học sinh: ${names.join(', ')}. Vẫn copy chung?`)) return;
+  if (cards.length === 1) { $('.copy-img', cards[0]).click(); return; }   // 1 ảnh: trình duyệt tự copy được
+  copyingAll = true; updateCopyAll();
+  const urls = cards.map(c => c._errCanvas().toDataURL('image/jpeg', 0.95));
+  const images = urls.map((u, i) => ({ name: isNoName($('.student', cards[i]).value) ? 'bai' : $('.student', cards[i]).value.trim(), data: u.split(',')[1] }));
+  try {
+    let r;
+    try { r = await fetch(COPY_HELPER, { ...sendJson('POST', { images }), signal: AbortSignal.timeout(30000) }); }
+    catch { throw new Error('Chưa chạy chương trình copy nhiều ảnh (xem README, mục "Copy tất cả ảnh")'); }
+    if (!r.ok) throw new Error('Không copy được: ' + ((await r.json().catch(() => ({}))).detail || r.status));
+    toast(`Đã copy ${cards.length} ảnh, dán vào Zalo bằng Ctrl+V`, 3000);
+  } catch (e) {
+    toast(`${e.message}. Đang tải ${cards.length} ảnh về máy để bạn chọn và dán.`, 7000);
+    for (const [i, u] of urls.entries()) {
+      const a = document.createElement('a');
+      a.download = `${String(i + 1).padStart(2, '0')}_${images[i].name}_da_sua.jpg`; a.href = u; a.click();
+      await new Promise(ok => setTimeout(ok, 300));   // bấm dồn dập thì Chrome bỏ bớt file
+    }
+  } finally { copyingAll = false; updateCopyAll(); }
+}
+$$('.copy-all').forEach(b => { b.onclick = copyAllImages; });
+
 // ---------- lưu kết quả vào đáp án ngữ pháp của lớp ----------
 // Kết quả chấm chỉ có câu sai, nên bấm nút mới gọi AI đọc lại ảnh để lập đáp án đầy đủ; giáo viên xem, sửa rồi mới lưu.
 function saveAnswerBlock(card, d, state) {
@@ -1353,7 +1408,7 @@ function saveAnswerBlock(card, d, state) {
     const c = classForInput($('.student', card)); if (!c || busy || saved) return;
     const corrections = state.map(s => ({ on: s.on, correct: s.correct })), now = JSON.stringify(corrections);
     if (sig === now) { box.hidden = !box.hidden; update(); return; }
-    busy = true; ansReading++; update();
+    busy = true; ansReading++; update(); updateTitle();
     try {
       let r;
       for (let n = 0; !r; n++) {
@@ -1371,7 +1426,7 @@ function saveAnswerBlock(card, d, state) {
       $('.skipped', wrap).textContent = r.skipped.length ? '⚠ Chưa có đáp án cho: ' + r.skipped.join('; ') + '. Bạn có thể tự thêm vào bên dưới.' : '';
       usageLine(r.usage, true);   // cộng vào tổng token của phiên
     } catch (e) { toast(e.message, 4000); }
-    finally { busy = false; wait = ''; ansReading--; update(); loadModels(); }
+    finally { busy = false; wait = ''; ansReading--; update(); updateTitle(); loadModels(); }
   };
   $('.ans-cancel', wrap).onclick = () => { box.hidden = true; };
   $('.ans-save', wrap).onclick = async e => {
@@ -1438,6 +1493,9 @@ $('#hQ').oninput = debounce(loadHistory, 300);
 // ---------- thư mục theo dõi ----------
 const ibShown = new Map();  // inbox id -> card
 let ibRunning = false, ibBusy = false, ibOldSig = '', ibErrSig = '';
+let ibChecking = false, ibFailed = false;   // cho tiêu đề trang
+let ibBefore = null;   // bài đã xong / đã lỗi từ trước khi mở trang: không tính vào tiêu đề
+const ibKey = i => `${i.id}:${i.status}:${i.updated_at}`;
 const baseName = p => p.split('/').pop();
 
 function inboxNote(it) {
@@ -1465,6 +1523,7 @@ async function pollInbox() {
   $('#ibDir').textContent = d.dir;
   const c = d.counts, n = k => c[k] || 0;
   ibBusy = n('grading') > 0;
+  ibBefore ??= new Set(d.items.map(ibKey));
   const busy = [n('pending') && `chờ ${n('pending')}`, n('grading') && `đang chấm ${n('grading')}`, n('error') && `lỗi ${n('error')}`].filter(Boolean).join(' · ');
   const until = d.stop_at ? ` · tự dừng lúc ${new Date(d.stop_at).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })} nếu không có file mới` : '';
   $('#ibStatus').textContent = (d.running ? '· đang quét' + until : '· đang dừng (bấm "Bắt đầu quét" để tự chấm file mới)') + (busy ? ' · ' + busy : '');
@@ -1492,6 +1551,9 @@ async function pollInbox() {
     bindButtons($('#ibErrors'));
   }
 
+  // đang quét thì bài chờ (kể cả chờ tự thử lại) tính là đang chấm
+  const checking = ibBusy || (d.running && n('pending') > 0), failedNow = errs.some(i => !ibBefore.has(ibKey(i)));
+
   const graded = d.items.filter(i => i.status === 'graded');
   const ids = new Set(graded.map(i => i.id));
   for (const [id, card] of ibShown) if (!ids.has(id)) { card.remove(); ibShown.delete(id); }
@@ -1505,16 +1567,20 @@ async function pollInbox() {
         inboxId: it.id, note: inboxNote(it) });
       $('#ibCards').prepend(card);
       showResult(card, r);
+      if (!ibBefore.has(ibKey(it))) card._state = 'done';
       ibShown.set(it.id, card);
       if ($('#history').open) loadHistory();
     } catch (e) { ibShown.delete(it.id); }
   }
+  ibChecking = checking; ibFailed = failedNow;
+  updateTitle();   // sau khi card đã hiện, để không nháy tiêu đề
 }
 
 $('#ibToggle').onclick = () => inboxAction(ibRunning ? '/api/inbox/stop' : '/api/inbox/start');
 pollInbox();
-// Chỉ hỏi server khi đang quét hoặc còn bài đang chấm dở; đang dừng thì không làm gì
-setInterval(() => { if (!document.hidden && (ibRunning || ibBusy)) pollInbox(); }, 5000);
+// Chỉ hỏi server khi đang quét hoặc còn bài đang chấm dở; đang dừng thì không làm gì.
+// Tab bị ẩn vẫn hỏi, để tiêu đề trang đổi Checking / Done khi giáo viên đang ở tab khác.
+setInterval(() => { if (ibRunning || ibBusy) pollInbox(); }, 5000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) pollInbox(); });
 // classes.json có thể vừa đổi (git pull): nạp lại danh sách lớp khi quay lại tab, trừ khi đang sửa đáp án dở
 document.addEventListener('visibilitychange', () => { if (document.hidden) saveAnswers({ keepalive: true }); else if (!ansDirty) loadClasses(); });
