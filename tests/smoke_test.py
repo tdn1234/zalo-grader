@@ -45,6 +45,13 @@ def test_health():
     assert r.status_code == 200 and r.json()["mock"] is True
 
 
+def test_version():
+    root = Path(__file__).resolve().parents[1]
+    v = client.get("/api/version").json()
+    assert v["version"] == (root / "VERSION").read_text(encoding="utf-8").strip()
+    assert v["notes"].startswith("# Ghi chú phát hành") and f"## {v['version']} " in v["notes"]   # bản hiện tại phải có mục trong release notes
+
+
 def test_speaking():
     r = client.post("/api/speaking", files={"file": ("hs.mp4", make_video(), "video/mp4")}, )
     assert r.status_code == 200, r.text
@@ -66,6 +73,30 @@ def test_grammar():
     assert d["usage"]["total"] > 0
 
 
+def _pdf(n: int, size=(300, 420)) -> bytes:
+    pages = [Image.new("RGB", size, (255, 255, 255)) for _ in range(n)]
+    buf = io.BytesIO()
+    pages[0].save(buf, format="PDF", save_all=True, append_images=pages[1:])
+    return buf.getvalue()
+
+
+def test_pdf_pages():
+    r = client.post("/api/pdf-pages", files={"file": ("bai.pdf", _pdf(2), "application/pdf")})
+    assert r.status_code == 200, r.text
+    pages = r.json()["pages"]
+    assert len(pages) == 2 and all(p.startswith("data:image/jpeg;base64,") for p in pages)
+    import base64
+    im = Image.open(io.BytesIO(base64.b64decode(pages[0].split(",", 1)[1])))
+    assert max(im.size) == 1600 and abs(im.size[0] / im.size[1] - 300 / 420) < 0.01   # cạnh dài 1600, giữ tỷ lệ trang
+    # trang PDF chấm như ảnh bình thường
+    g = client.post("/api/grammar", files={"file": ("bai - trang 1.jpg", base64.b64decode(pages[0].split(",", 1)[1]), "image/jpeg")})
+    assert g.status_code == 200, g.text
+    r = client.post("/api/pdf-pages", files={"file": ("dai.pdf", _pdf(11, (50, 50)), "application/pdf")})
+    assert r.status_code == 400 and "11 trang" in r.json()["detail"]
+    r = client.post("/api/pdf-pages", files={"file": ("hong.pdf", b"%PDF-1.4 rac", "application/pdf")})
+    assert r.status_code == 400 and "PDF" in r.json()["detail"]
+
+
 def test_grammar_no_errors():
     # MOCK: ảnh xanh lá = bài không có lỗi -> không có tóm tắt / nhận xét, lịch sử ghi "Không có lỗi"
     buf = io.BytesIO()
@@ -78,13 +109,13 @@ def test_grammar_no_errors():
 
     from app.grammar import Correction, GrammarResult, _clean
     r = _clean(GrammarResult(task_summary="x", message="Khen", corrections=[
-        Correction(type="box", target_2d=[], box_2d=[0, 0, 0, 0], wrong="a", correct="b", reason="")]))   # khung lỗi không hợp lệ bị bỏ -> coi như không lỗi
+        Correction(number="", type="box", target_2d=[], box_2d=[0, 0, 0, 0], wrong="a", correct="b", reason="")]))   # khung lỗi không hợp lệ bị bỏ -> coi như không lỗi
     assert r.corrections == [] and r.message == "" and r.task_summary == ""
 
 
 def test_grammar_clean_merge_and_match():
     from app.grammar import Correction, GrammarResult, QwenCorrection, QwenGrammarResult, _clean, from_qwen
-    C = lambda box, wrong, correct, **kw: Correction(**{"type": "box", "target_2d": [], **kw}, box_2d=box, wrong=wrong,
+    C = lambda box, wrong, correct, **kw: Correction(**{"type": "box", "target_2d": [], "number": "", **kw}, box_2d=box, wrong=wrong,
                                                      correct=correct, reason="")
     r = _clean(GrammarResult(task_summary="x", message="m", corrections=[
         C([100, 100, 140, 190], "Rgu", "Rug"), C([100, 220, 140, 310], "Rgu", "Rug"),   # cùng dòng, sát nhau -> gộp
@@ -102,6 +133,20 @@ def test_grammar_clean_merge_and_match():
     assert len(m) == 1 and m[0].target_2d == [700, 600, 740, 920]
     assert any(c.box_2d == [800, 80, 840, 380] and c.type == "box" for c in r.corrections)
     assert len(r.corrections) == 5
+
+    # trắc nghiệm bỏ trống (wrong rỗng): cùng hàng cùng đáp án vẫn khoanh riêng; type "arrow" giữ nguyên, không gộp
+    r = _clean(GrammarResult(task_summary="x", message="m", corrections=[
+        C([200, 150, 240, 210], "", "B"), C([200, 300, 240, 360], "", "B"),
+        C([500, 400, 530, 450], "", "an", type="arrow"), C([500, 460, 530, 510], "", "an", type="arrow"),
+    ]), (1000, 1000))
+    assert [c.type for c in r.corrections] == ["box", "box", "arrow", "arrow"], [(c.type, c.box_2d) for c in r.corrections]
+    q = from_qwen(QwenGrammarResult(task_summary="", message="", corrections=[
+        QwenCorrection(type="arrow", number="6", bbox_2d=[400, 500, 450, 530], wrong="", correct="an", reason="")]), 1000, 1000)
+    assert q.corrections[0].type == "arrow" and q.corrections[0].box_2d == [500, 400, 530, 450] and q.corrections[0].number == "6"
+    # gộp lỗi lặp lại: giữ số câu của lỗi đầu tiên
+    r = _clean(GrammarResult(task_summary="", message="", corrections=[
+        C([100, 100, 140, 190], "Rgu", "Rug", number="4"), C([100, 220, 140, 310], "Rgu", "Rug", number="4")]), (1000, 1000))
+    assert len(r.corrections) == 1 and r.corrections[0].number == "4"
 
     # cùng dòng, cách vài chữ -> gộp; dòng kề -> khoanh riêng
     G = lambda *bs, size=(1000, 1000): sorted(c.box_2d for c in _clean(GrammarResult(  # noqa: E731
@@ -222,6 +267,22 @@ def test_purge_expired():
     assert db.find_cached("speaking", "old", "") is None
     assert db.purge_expired() >= 1
     assert db.get_result(row["id"]) is None
+
+
+def test_cache_info_and_clear():
+    from app import db
+
+    db.save_result(kind="speaking", file_hash="xoa-cache", answer="", class_name="k5", student="", filename="x.mp4",
+                   result={"transcript": "", "ending_sounds": [], "pronunciation": [], "message": ""}, usage={})
+    info = client.get("/api/cache").json()
+    assert info["count"] >= 1 and info["bytes"] > 0 and info["file_bytes"] > 0 and info["retention_days"] == db.RETENTION_DAYS
+    n_stats = len(db.stats_rows("2000-01-01T00:00:00Z"))
+    r = client.delete("/api/cache").json()
+    assert r["deleted"] == info["count"] and r["count"] == 0 and r["bytes"] == 0
+    assert client.get("/api/history").json() == []
+    assert db.find_cached("speaking", "xoa-cache", "") is None
+    assert len(db.stats_rows("2000-01-01T00:00:00Z")) == n_stats      # thống kê vẫn giữ
+    assert client.get("/api/classes").status_code == 200
 
 
 def _tick_and_wait():

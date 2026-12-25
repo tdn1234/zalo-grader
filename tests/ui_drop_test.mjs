@@ -56,6 +56,13 @@ check('thả vào khung nét đứt', await cards() === n + 1);
 check('lớp phủ hiện khi đang kéo, ẩn sau khi thả', shown && !(await overlayShown()));
 
 await page.waitForTimeout(500);
+check('hiện version ở đầu trang', /^v\d+\.\d+\.\d+$/.test(await page.textContent('#verBtn')), await page.textContent('#verBtn'));
+await page.click('#verBtn');
+check('bấm version: mở ghi chú phát hành', await page.$eval('#relNotes', d => d.open) && /Ghi chú phát hành/.test(await page.textContent('#rnBody')) && await page.$$eval('#rnBody li', l => l.length) > 3);
+await page.click('#rnClose');
+check('banner trả phí: hiện khi chọn AI trả phí, ẩn khi miễn phí', await page.evaluate(() => {
+  const was = provCurrent; provCurrent = 'alibaba'; renderPaidBanner(); const on = !$('#paidBanner').hidden && /trả phí/.test($('#paidBanner').textContent);
+  provCurrent = 'gemini'; renderPaidBanner(); const off = $('#paidBanner').hidden; provCurrent = was; renderPaidBanner(); return on && off; }));
 check('thả file chưa gửi chấm ngay (chờ bấm nút)', gradeRequests === 0 && /\(\d+ bài\)/.test(await page.textContent('#startBtn')), `${gradeRequests} request`);
 // tên học sinh bắt buộc: chưa chọn thì không chấm, "Không tên" nằm đầu danh sách gợi ý
 await page.click('#startBtn');
@@ -71,6 +78,7 @@ await page.waitForFunction(() => document.querySelector('#cards .card .msg'), nu
 await page.waitForFunction(() => document.querySelector('#cards canvas')?.dataset.layout, null, { timeout: 15000 });
 const meta = await page.$eval('#cards .card:has(canvas) .meta', m => m.textContent);
 check('ghi chú giờ chấm có model và miễn phí / trả phí', /^Chấm lúc .* bằng Gemini mock miễn phí · /.test(meta), meta);
+check('tag miễn phí trên card to, nền đậm', await page.$eval('#cards .card .meta .tag.free.fee', t => parseFloat(getComputedStyle(t).fontSize) >= 14 && getComputedStyle(t).color === 'rgb(255, 255, 255)'));
 check('"Không tên": ảnh không ghi tên, ẩn ô tick ghi tên', await page.$eval('#cards .card:has(canvas)', c => c.querySelector('canvas').dataset.nameRect === '' && c.querySelector('.name-opt').hidden));
 check('bấm "Bắt đầu chấm" thì mới gửi chấm', gradeRequests > 0 && await page.$eval('#startBtn', b => b.disabled));
 await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
@@ -104,33 +112,48 @@ await drop(...await center('#drop'), [], { items: [{ mimeType: 'text/uri-list', 
 const t2 = await page.textContent('#toast');
 check('kéo link (không có file) có thông báo', await cards() === n && /Không nhận được file/.test(t2), t2);
 
+// ---- PDF: mỗi trang thành một card ảnh ----
+{
+  const objs = ['<< /Type /Catalog /Pages 2 0 R >>', '<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 420] >>', '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 420] >>'];
+  let pdf = '%PDF-1.4\n'; const offs = [];
+  objs.forEach((o, i) => { offs.push(pdf.length); pdf += `${i + 1} 0 obj\n${o}\nendobj\n`; });
+  const xref = pdf.length;
+  pdf += `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n` + offs.map(o => String(o).padStart(10, '0') + ' 00000 n \n').join('')
+    + `trailer\n<< /Size ${objs.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
+  await page.click('#clear');
+  await page.setInputFiles('#picker', { name: 'Phieu bai tap.pdf', mimeType: 'application/pdf', buffer: Buffer.from(pdf) });
+  await page.waitForFunction(() => document.querySelectorAll('#cards .card').length === 2, null, { timeout: 10000 });
+  const pdfNames = await page.$$eval('#cards .card .name', n => n.map(x => x.textContent));
+  check('PDF 2 trang: 2 card ảnh, trang 1 nằm dưới (thả trước)', pdfNames.join('|') === 'Phieu bai tap - trang 2.jpg|Phieu bai tap - trang 1.jpg'
+    && await page.$$eval('#cards .card .tag.k-grammar', t => t.length) === 2, pdfNames.join('|'));
+  await page.setInputFiles('#picker', { name: 'hong.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4 rac') });
+  await page.waitForFunction(() => /hong\.pdf: Không đọc được file PDF/.test(document.querySelector('#toast').textContent), null, { timeout: 10000 });
+  check('PDF hỏng: báo lỗi, không thêm card', await cards() === 2);
+}
+
 // ---- đồng bộ lớp + tên học sinh trên các card kéo thả ----
 await page.click('#clear');
 await drop(640, 300, [mk('S1.png'), mk('S2.png'), mk('S3.png')]);
 await page.fill('#stuInp', 'Bảo Anh');
 let names = await page.$$eval('#cards .card .student', s => s.map(x => x.value));
 check('tên ở thanh trên áp dụng cho mọi card', names.length === 3 && names.every(v => v === 'Bảo Anh'), names.join('|'));
-const st2 = (await page.$$('#cards .card .student'))[1];
-await st2.fill('Minh');
-names = await page.$$eval('#cards .card .student', s => s.map(x => x.value));
-check('sửa tên trên 1 card thì chỉ card đó đổi', names.join('|') === 'Bảo Anh|Minh|Bảo Anh' && await page.inputValue('#stuInp') === 'Bảo Anh', names.join('|'));
-await st2.fill('');
+check('lớp + tên trên card kéo thả chỉ để xem', await page.$$eval('#cards .card', cs => cs.every(c => c.querySelector('.card-cls').disabled && c.querySelector('.student').readOnly)));
+await page.click('#cards .card:nth-child(2) .student');
+check('bấm vào ô tên trên card: không hiện gợi ý', await page.$eval('#acBox', b => b.hidden));
+await page.fill('#stuInp', '');
 await page.click('#startBtn');
-check('một card bị xoá tên: không chấm, con trỏ về đúng ô tên của card đó', await page.$$eval('#cards .card .waiting', w => w.length) === 3
-  && await st2.evaluate(el => document.activeElement === el));
+check('chưa có tên: không chấm, con trỏ về ô tên ở thanh trên', await page.$$eval('#cards .card .waiting', w => w.length) === 3
+  && await page.evaluate(() => document.activeElement.id === 'stuInp'));
 await page.keyboard.press('Escape');
 await page.fill('#stuInp', 'Na');
 names = await page.$$eval('#cards .card .student', s => s.map(x => x.value));
-check('đổi tên ở thanh trên thì mọi card đổi theo, kể cả card đã sửa riêng', names.every(v => v === 'Na'), names.join('|'));
-await st2.fill('Minh');
+check('đổi tên ở thanh trên thì mọi card đổi theo', names.every(v => v === 'Na'), names.join('|'));
 const clsVal = await page.$$eval('#clsSel option', o => o[2].value);
 await page.selectOption('#clsSel', clsVal);
 let cls = await page.$$eval('#cards .card .card-cls', s => s.map(x => x.value));
 check('đổi lớp ở thanh trên, mọi card đổi theo', cls.every(v => v === clsVal), cls.join('|'));
 const clsVal2 = await page.$$eval('#clsSel option', o => o[3].value);
-await (await page.$$('#cards .card .card-cls'))[2].selectOption(clsVal2);
-cls = await page.$$eval('#cards .card .card-cls', s => s.map(x => x.value));
-check('đổi lớp trên 1 card, mọi card + thanh trên đổi theo', cls.every(v => v === clsVal2) && await page.inputValue('#clsSel') === clsVal2);
 check('đổi lớp/tên khi chưa chấm: card vẫn chờ, không gửi chấm', await page.$$eval('#cards .card .waiting', w => w.length) === 3);
 let before = gradeRequests;
 await page.click('#startBtn');
@@ -147,7 +170,7 @@ check('đổi lớp khi đã chấm: hỏi rồi chấm lại', /Chấm lại 3 
 // ---- tên file dài không làm đầu card xuống dòng ----
 await page.click('#clear');
 await drop(640, 300, [mk('2aOboRJvhIn4m0I80Bzw3JeuKKf2ORniLj9V1BHk-ten-file-rat-dai-tai-ve-tu-zalo.png')]);
-const head = await page.$eval('#cards .card-head', h => { const m = [...h.children].map(c => { const r = c.getBoundingClientRect(); return r.top + r.height / 2; });
+const head = await page.$eval('#cards .card-head', h => { const m = [...h.children].filter(c => c.offsetWidth).map(c => { const r = c.getBoundingClientRect(); return r.top + r.height / 2; });
   return { spread: Math.max(...m) - Math.min(...m), full: h.querySelector('.name').title }; });
 check('tên file dài: đầu card vẫn nằm trên một dòng, rê chuột thấy tên đầy đủ', head.spread < 5 && /zalo\.png$/.test(head.full), JSON.stringify(head));
 await (await page.$('#cards .card')).screenshot({ path: path.join(process.env.SHOT_DIR || tmp, 'long-name.png') });
@@ -252,10 +275,34 @@ const crowd = await page.$eval('#cards canvas', c => {
   };
 });
 check('lỗi sát nhau: có mũi tên chỉ từ đáp án sang lỗi', crowd.n === 5 && crowd.arrows >= 1, JSON.stringify(crowd));
+const nums = await page.$eval('#cards canvas', c => JSON.parse(c.dataset.layout).map(i => [!!i.arrow, i.text]));
+check('chữ đáp án dời ra xa (có mũi tên) ghi số câu trước, chữ cạnh lỗi thì không', nums.every(([a, t]) => a === /^\d\. /.test(t)), JSON.stringify(nums));
+check('danh sách lỗi ghi số câu', (await page.$$eval('#cards .corr b', b => b.map(x => x.textContent))).filter(t => /^Câu \d:$/.test(t)).length === 5);
 check('lỗi sát nhau: chữ đáp án không đè khung lỗi hay chữ đáp án khác', crowd.textOnBox === 0 && crowd.textOnText === 0, JSON.stringify(crowd));
 check('mũi tên không cắt ngang khung lỗi khác', crowd.arrowCross === 0, JSON.stringify(crowd));
 check('tên học sinh không đè khung lỗi, chữ đáp án', crowd.nameOn === 0, JSON.stringify(crowd));
 await page.screenshot({ path: path.join(process.env.SHOT_DIR || tmp, 'crowded.png') });
+
+// ---- trắc nghiệm bỏ trống: khoanh lựa chọn đúng; 2 câu cùng hàng cùng đáp án không gộp; lựa chọn sát nhau -> mũi tên ----
+{
+  const mcImg = Buffer.from(await page.evaluate(() => {
+    const c = document.createElement('canvas'); c.width = 1200; c.height = 900;
+    const x = c.getContext('2d'); x.fillStyle = 'rgb(230,60,230)'; x.fillRect(0, 0, 1200, 900);
+    return c.toDataURL('image/png').split(',')[1];
+  }), 'base64');
+  await page.click('#clear');
+  await page.setInputFiles('#picker', { name: 'trac-nghiem.png', mimeType: 'image/png', buffer: mcImg });
+  await page.click('#startBtn');
+  await page.waitForFunction(() => document.querySelector('#cards canvas')?.dataset.layout, null, { timeout: 15000 });
+  const L = await page.$eval('#cards canvas', c => JSON.parse(c.dataset.layout));
+  const ptr = L.filter(i => i.pointer);
+  check('trắc nghiệm bỏ trống: 2 câu cùng hàng cùng đáp án vẫn 2 khung riêng', L.filter(i => !i.pointer).length === 2, JSON.stringify(L));
+  check('lựa chọn sát nhau: không khung, mũi tên từ chữ đáp án chỉ vào lựa chọn đúng (đủ dài)', ptr.length === 1 && !!ptr[0].arrow
+    && Math.hypot(ptr[0].arrow[0][0] - ptr[0].arrow[1][0], ptr[0].arrow[0][1] - ptr[0].arrow[1][1]) >= ptr[0].rect[3] && ptr[0].text === '6. an', JSON.stringify(ptr));
+  const sel = await page.$$eval('#cards .corr .muted', m => m.map(x => x.textContent).filter(t => t === 'Chưa chọn').length);
+  check('danh sách lỗi ghi "Chưa chọn"', sel === 3, String(sel));
+  await page.screenshot({ path: path.join(process.env.SHOT_DIR || tmp, 'trac-nghiem.png') });
+}
 
 // ---- quản lý lớp + học sinh + gợi ý tên ----
 await page.click('#clear');
@@ -303,25 +350,16 @@ await page.fill('#stuInp', '');
 await page.keyboard.type('Tôm');
 await page.keyboard.press('Tab');
 check('gõ tay đủ tên chỉ có ở 1 lớp rồi rời ô: tự chọn lớp đó', await page.inputValue('#clsSel') === uiCls && await page.inputValue('#ansGrammar') === '');
-const cardInp = (await page.$$('#cards .card .student'))[1];
-await cardInp.fill('');
-await cardInp.click();
-await page.keyboard.type('zed');
-await page.keyboard.press('Enter');
-cls2 = await page.$$eval('#cards .card .card-cls', s => s.map(x => x.value));
-names = await page.$$eval('#cards .card .student', s => s.map(x => x.value));
-check('chọn tên trên card: chỉ card đó đổi tên và lớp', names.join('|') === 'Tôm|Zed' && cls2.join('|') === 'Lop UI 2|Lop UI 3'
-  && await page.inputValue('#clsSel') === uiCls && await page.inputValue('#stuInp') === 'Tôm', names.join('|') + ' / ' + cls2.join('|'));
-await page.selectOption('#clsSel', 'Lop UI 3');
-await page.selectOption('#clsSel', uiCls);
-await cardInp.fill('');
-await cardInp.click();
+await page.fill('#stuInp', '');
+await page.click('#stuInp');
 await page.keyboard.type('Hoàng Long');
 sug = await page.$$eval('#acBox:not([hidden]) div', d => d.map(x => x.textContent));
 check('tên mới có nút "+ thêm vào lớp" (chỉ từ đầu tiên)', /Thêm "Hoàng" vào lớp Lop UI 2/.test(sug.at(-1) || ''), sug.join('|'));
 await page.click('#acBox div.add');
 await page.waitForFunction(() => document.querySelector('#clsList .cls-item.sel .cnt').textContent === '4 HS');
-check('thêm tên vào lớp từ ô gợi ý', (await page.inputValue('#stuList')).endsWith('Hoàng') && await cardInp.inputValue() === 'Hoàng' && await page.inputValue('#stuInp') === 'Tôm');
+names = await page.$$eval('#cards .card .student', s => s.map(x => x.value));
+check('thêm tên vào lớp từ ô gợi ý, mọi card đổi theo', (await page.inputValue('#stuList')).endsWith('Hoàng') && await page.inputValue('#stuInp') === 'Hoàng'
+  && names.every(v => v === 'Hoàng'), names.join('|'));
 await page.selectOption('#clsSel', '');
 await page.fill('#stuInp', '');
 await page.click('#stuInp');
@@ -538,9 +576,21 @@ const expected = await page.$$eval('#cards .card canvas', c => c.map(x => x.toDa
 await page.click('.copy-all >> nth=1');
 await page.waitForFunction(() => /Đã copy 3 ảnh/.test(document.querySelector('#toast').textContent));
 check('gửi đủ ảnh đã sửa, bài thả trước đứng trước', sent.length === 3 && sent.every((s, i) => s.data === expected[i] && s.name === 'Bin'));
+const pickBtns = () => page.$$eval('.copy-picked', b => b.map(x => x.textContent + (x.disabled ? ' [mờ]' : '')).join('|'));
+check('ô Chọn hiện trên ảnh có lỗi, chưa chọn thì nút copy đã chọn mờ', await page.$$eval('#cards .card .pick', p => p.every(x => !x.hidden))
+  && await pickBtns() === '☑ Copy ảnh đã chọn [mờ]|☑ Copy ảnh đã chọn [mờ]', await pickBtns());
+await page.check('#cards .card:first-child .pick input');
+await page.check('#cards .card:last-child .pick input');
+check('chọn 2 ảnh: nút ghi đúng số ảnh', await pickBtns() === '☑ Copy ảnh đã chọn (2 ảnh)|☑ Copy ảnh đã chọn (2 ảnh)', await pickBtns());
+sent = null;
+await page.click('.copy-picked >> nth=1');
+await page.waitForFunction(() => /Đã copy 2 ảnh/.test(document.querySelector('#toast').textContent));
+check('copy ảnh đã chọn: chỉ gửi ảnh đã tick, bài thả trước đứng trước', sent?.length === 2 && sent[0].data === expected[0] && sent[1].data === expected[2]);
+await page.uncheck('#cards .card:last-child .pick input');
 for (const b of await page.$$('#cards .card:first-child .corr input[type=checkbox]')) await b.uncheck();
 check('ảnh bỏ chọn hết lỗi thì không tính', /\(2 ảnh\)/.test(await copyBtns()), await copyBtns());
-await page.fill('#cards .card:last-child .student', 'Na');
+check('ảnh hết lỗi: ẩn ô Chọn, không tính vào ảnh đã chọn', await page.$eval('#cards .card:first-child .pick', p => p.hidden) && /\[mờ\]/.test(await pickBtns()), await pickBtns());
+await page.$eval('#cards .card:last-child .student', i => { i.value = 'Na'; });   // giả lập 2 tên khác nhau (giao diện không còn sửa tên trên card)
 let askedNames = '';
 page.once('dialog', d => { askedNames = d.message(); d.dismiss(); });
 sent = null;

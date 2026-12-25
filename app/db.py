@@ -13,7 +13,7 @@ from . import classes_store
 
 DATA_DIR = Path(os.getenv("DATA_DIR", "data"))
 DB_PATH = DATA_DIR / "grader.db"
-RETENTION_DAYS = int(os.getenv("RETENTION_DAYS", "30"))
+RETENTION_DAYS = int(os.getenv("RETENTION_DAYS", "3"))
 STATS_DAYS = int(os.getenv("STATS_DAYS", "365"))  # số liệu thống kê (có tên lớp + nickname, không có bài làm) giữ lâu hơn
 # Giá tham khảo (USD/1 triệu token) tìm được 12/2026, CẦN KIỂM TRA lại trên trang giá chính thức
 DEFAULT_PRICES = [
@@ -429,10 +429,50 @@ def purge_expired() -> int:
         stats_cut = _now() - timedelta(days=STATS_DAYS)
         con.execute("DELETE FROM model_usage WHERE day < ?", (stats_cut.strftime("%Y-%m-%d"),))
         con.execute("DELETE FROM grading_stats WHERE created_at < ?", (_iso(stats_cut),))
-        con.execute("DELETE FROM inbox WHERE created_at < ? AND status != 'grading'", (_cutoff(),))
+        # chỉ xoá bản ghi bài đã chấm; bài bỏ qua / file cũ / lỗi (file còn nguyên chỗ) giữ lại để không hiện lại là bài mới
+        con.execute("DELETE FROM inbox WHERE created_at < ? AND status IN ('graded', 'done')", (_cutoff(),))
         n = con.execute("DELETE FROM results WHERE created_at < ?", (_cutoff(),)).rowcount
         _detach_stats(con)
-        return n
+    if n:
+        vacuum()
+    return n
+
+
+# ---------- dung lượng cache (bảng results) ----------
+def _file_bytes() -> int:
+    """Kích thước file DB, cộng cả file -wal/-shm của chế độ WAL."""
+    return sum(p.stat().st_size for p in (DB_PATH, Path(f"{DB_PATH}-wal"), Path(f"{DB_PATH}-shm")) if p.exists())
+
+
+def cache_info() -> dict:
+    with _conn() as con:
+        r = con.execute(
+            "SELECT COUNT(*), COALESCE(SUM(COALESCE(length(image), 0)), 0), COALESCE(SUM(length(result) + length(answer) "
+            "+ COALESCE(length(edits), 0) + COALESCE(length(usage), 0) + length(filename) + length(student)), 0) FROM results"
+        ).fetchone()
+    return {"count": r[0], "image_bytes": r[1], "bytes": r[1] + r[2], "file_bytes": _file_bytes(),
+            "retention_days": RETENTION_DAYS}
+
+
+def clear_cache() -> int:
+    """Xoá toàn bộ kết quả chấm (cache + lịch sử + ảnh). Giữ đáp án lớp, thống kê (bỏ result_id), hàng chờ thư mục theo dõi.
+    Bài thư mục đã chấm (graded) chuyển sang done vì kết quả của nó không còn."""
+    with _conn() as con:
+        n = con.execute("DELETE FROM results").rowcount
+        con.execute("UPDATE inbox SET status = 'done', result_id = NULL WHERE status = 'graded'")
+        _detach_stats(con)
+    vacuum()
+    return n
+
+
+def vacuum() -> None:
+    """SQLite không tự thu nhỏ file sau khi xoá: VACUUM rồi cắt file WAL. Phải chạy ngoài transaction."""
+    con = sqlite3.connect(DB_PATH, timeout=30, isolation_level=None)
+    try:
+        con.execute("VACUUM")
+        con.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+    finally:
+        con.close()
 
 
 # ---------- thư mục theo dõi ----------

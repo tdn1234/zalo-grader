@@ -1,4 +1,5 @@
 import asyncio
+import base64
 import json
 import logging
 import os
@@ -93,6 +94,21 @@ def _response(row: dict, cached: bool) -> dict:
     if row["image"]:
         out["image"] = grammar.to_data_url(row["image"])
     return out
+
+
+ROOT = Path(__file__).resolve().parent.parent   # Docker: /srv (Dockerfile chép VERSION, RELEASE_NOTES.md vào đây)
+
+
+def _root_text(name: str, default: str = "") -> str:
+    try:
+        return (ROOT / name).read_text(encoding="utf-8").strip()
+    except OSError:
+        return default
+
+
+@app.get("/api/version")
+def version():
+    return {"version": _root_text("VERSION", "dev"), "notes": _root_text("RELEASE_NOTES.md")}
 
 
 @app.get("/api/health")
@@ -247,6 +263,17 @@ async def _grade(kind: str, file: UploadFile, class_id: str, student: str, force
     return _response(row, cached)
 
 
+@app.post("/api/pdf-pages")
+async def pdf_pages(file: UploadFile = File(...)):
+    """Tách PDF thành ảnh từng trang. Trình duyệt tạo mỗi trang một card ảnh rồi chấm như ảnh bình thường."""
+    data = await _read(file)
+    try:
+        pages = await run_in_threadpool(grammar.pdf_pages, data)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    return {"pages": ["data:image/jpeg;base64," + base64.b64encode(p).decode() for p in pages]}
+
+
 @app.post("/api/speaking")
 async def grade_speaking(file: UploadFile = File(...), class_id: str = Form(""), student: str = Form(""),
                          force: bool = Form(False)):
@@ -309,6 +336,21 @@ async def answer_key(result_id: int, body: AnswerKeyIn):
     if not cls:
         raise HTTPException(404, "Chọn lớp trước khi lưu đáp án.")
     return await service.read_answer_key(row, body.corrections, cls["name"])
+
+
+@app.get("/api/cache")
+def cache_info():
+    return db.cache_info()
+
+
+@app.delete("/api/cache")
+def clear_cache():
+    """Xoá toàn bộ kết quả chấm (cache + lịch sử). Thư mục theo dõi đang chấm dở thì không cho xoá."""
+    if any(i["status"] == "grading" for i in db.inbox_list(("grading",))):
+        raise HTTPException(409, "Thư mục theo dõi đang chấm bài, đợi chấm xong rồi xoá.")
+    n = db.clear_cache()
+    log.info("Đã xoá cache: %d kết quả chấm", n)
+    return {"deleted": n, **db.cache_info()}
 
 
 @app.delete("/api/results/{result_id}")

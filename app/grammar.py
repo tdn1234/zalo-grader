@@ -1,7 +1,9 @@
 """Chấm ngữ pháp qua ảnh: chuẩn hoá ảnh -> Gemini trả về lỗi + toạ độ khung."""
 import base64
 import io
+import os
 import re
+import threading
 from typing import Literal
 
 from PIL import Image, ImageOps
@@ -17,10 +19,14 @@ except ImportError:
     pass
 
 MAX_SIDE = 1600  # đủ nét để đọc chữ viết tay, ít token hơn ảnh gốc
+PDF_MAX_PAGES = int(os.getenv("PDF_MAX_PAGES", "10"))   # kéo nhầm file lớn thì báo lỗi, không tốn lượt chấm
+_pdf_lock = threading.Lock()   # pdfium không an toàn khi nhiều luồng dùng cùng lúc
 
 
 class Correction(BaseModel):
-    type: Literal["box", "match"]  # box: khoanh chữ sai; match: bài nối, vẽ đường nối box_2d -> target_2d
+    type: Literal["box", "match", "arrow"]  # box: khoanh chữ sai; match: bài nối, vẽ đường nối box_2d -> target_2d;
+    # arrow: trắc nghiệm bỏ trống mà các lựa chọn in sát nhau -> mũi tên chỉ vào lựa chọn đúng (box_2d) thay cho khung
+    number: str  # số câu như in trên đề ("Question 3" -> "3", "b)" -> "b"), không có thì "". Bắt buộc (không để default) cho schema Gemini
     box_2d: list[int]  # [ymin, xmin, ymax, xmax] thang 0-1000 (match: câu bên trái)
     target_2d: list[int]  # match: câu đúng cần nối tới, cùng dạng box_2d; box: []
     wrong: str
@@ -35,7 +41,8 @@ class GrammarResult(BaseModel):
 
 
 class QwenCorrection(BaseModel):
-    type: Literal["box", "match"] = "box"
+    type: Literal["box", "match", "arrow"] = "box"
+    number: str = ""
     bbox_2d: list[float]  # [x1, y1, x2, y2] thang 0-1000 (Qwen3-VL); model cũ có thể trả pixel
     target_bbox_2d: list[float] = []  # match: câu đúng cần nối tới
     wrong: str
@@ -66,9 +73,39 @@ def from_qwen(res: QwenGrammarResult, width: int, height: int) -> GrammarResult:
         box = conv(c.bbox_2d, pixel)
         if not box:
             continue
-        out.append(Correction(type=c.type, box_2d=box, target_2d=conv(c.target_bbox_2d, pixel) if c.type == "match" else [],
+        out.append(Correction(number=c.number, type=c.type, box_2d=box, target_2d=conv(c.target_bbox_2d, pixel) if c.type == "match" else [],
                               wrong=c.wrong, correct=c.correct, reason=c.reason))
     return GrammarResult(task_summary=res.task_summary, corrections=out, message=res.message)
+
+
+def pdf_pages(data: bytes) -> list[bytes]:
+    """Vẽ từng trang PDF thành ảnh JPEG cạnh dài MAX_SIDE. Mỗi trang chấm như một ảnh riêng (qua prepare_image),
+    nên khung lỗi, canvas, cache, lịch sử dùng chung luồng ảnh. Không gửi PDF gốc cho AI."""
+    import pypdfium2 as pdfium
+
+    with _pdf_lock:
+        try:
+            pdf = pdfium.PdfDocument(data)
+        except pdfium.PdfiumError as e:
+            raise ValueError("Không đọc được file PDF (file hỏng hoặc có mật khẩu).") from e
+        try:
+            n = len(pdf)
+            if not n:
+                raise ValueError("File PDF không có trang nào.")
+            if n > PDF_MAX_PAGES:
+                raise ValueError(f"File PDF có {n} trang, tối đa {PDF_MAX_PAGES} trang mỗi file. Hãy tách bớt trang.")
+            out = []
+            for i in range(n):
+                page = pdf[i]
+                w, h = page.get_size()   # đơn vị point (1/72 inch)
+                im = page.render(scale=MAX_SIDE / max(w, h, 1), may_draw_forms=True).to_pil().convert("RGB")
+                page.close()
+                buf = io.BytesIO()
+                im.save(buf, format="JPEG", quality=95)   # prepare_image nén lại lần nữa khi chấm
+                out.append(buf.getvalue())
+            return out
+        finally:
+            pdf.close()
 
 
 def prepare_image(data: bytes) -> bytes:
@@ -78,7 +115,7 @@ def prepare_image(data: bytes) -> bytes:
         im = Image.open(io.BytesIO(data))
         im = ImageOps.exif_transpose(im).convert("RGB")
     except Exception as e:
-        raise ValueError("Không đọc được ảnh (hỗ trợ JPG, PNG, WEBP, HEIC).") from e
+        raise ValueError("Không đọc được ảnh (hỗ trợ JPG, PNG, WEBP, HEIC; PDF thì kéo thả vào trang để tách từng trang).") from e
     im.thumbnail((MAX_SIDE, MAX_SIDE))
     buf = io.BytesIO()
     im.save(buf, format="JPEG", quality=88)
@@ -120,7 +157,9 @@ def _merge_near(items: list[Correction], width: int, height: int) -> list[Correc
     groups: list[list[Correction]] = []
     for c in items:
         key = _norm(c.correct)
-        hit = [g for g in groups if g[0].type == "box" == c.type and key and _norm(g[0].correct) == key
+        # wrong rỗng = câu trắc nghiệm bỏ trống: mỗi câu một khung, không gộp dù cùng đáp án (vd 2 câu cùng hàng đều đáp án "B")
+        hit = [g for g in groups if g[0].type == "box" == c.type and key and _norm(c.wrong) and _norm(g[0].wrong)
+               and _norm(g[0].correct) == key
                and any(near(c.box_2d, o.box_2d) for o in g)]
         if not hit:
             groups.append([c])
@@ -256,30 +295,40 @@ def _mock(image: bytes = b"") -> GrammarResult:
         # MOCK: ảnh gần như toàn vàng -> bài nối (1 lỗi nối sai), 3 lỗi giống nhau sát nhau trên một dòng (gộp làm 1),
         # 1 "lỗi" đáp án giống chữ học sinh (bị bỏ)
         if r > 200 and g > 200 and b < 100:
-            same = lambda x: Correction(type="box", target_2d=[], box_2d=[100, x, 140, x + 90], wrong="Rgu", correct="Rug",
+            same = lambda x: Correction(number="", type="box", target_2d=[], box_2d=[100, x, 140, x + 90], wrong="Rgu", correct="Rug",
                                         reason="Sai chính tả")
             return GrammarResult(task_summary="Bài giả lập nối câu", message="Con xem lại phần nối câu nhé.", corrections=[
                 same(100), same(220), same(340),
-                Correction(type="box", target_2d=[], box_2d=[300, 100, 340, 220], wrong="garden", correct="Garden.",
+                Correction(number="", type="box", target_2d=[], box_2d=[300, 100, 340, 220], wrong="garden", correct="Garden.",
                            reason="Không phải lỗi"),
-                Correction(type="match", box_2d=[600, 80, 640, 380], target_2d=[700, 600, 740, 920],
+                Correction(number="", type="match", box_2d=[600, 80, 640, 380], target_2d=[700, 600, 740, 920],
                            wrong="It's on the mat.", correct="It's on the chair.", reason="Nối sai câu trả lời"),
+            ])
+        # MOCK: ảnh gần như toàn hồng tím -> trắc nghiệm bỏ trống: 2 câu cùng hàng cùng đáp án "B" (không gộp),
+        # 1 câu các lựa chọn sát nhau (mũi tên chỉ vào lựa chọn đúng)
+        if r > 200 and b > 200 and g < 120:
+            blank = lambda x: Correction(number="", type="box", target_2d=[], box_2d=[200, x, 240, x + 60], wrong="", correct="B",
+                                         reason="Chưa chọn đáp án")
+            return GrammarResult(task_summary="Bài giả lập trắc nghiệm", message="Con nhớ chọn đáp án cho mọi câu nhé.", corrections=[
+                blank(150), blank(450),
+                Correction(number="6", type="arrow", target_2d=[], box_2d=[500, 400, 530, 450], wrong="", correct="an",
+                           reason="Chưa chọn, các lựa chọn sát nhau"),
             ])
         # MOCK: ảnh gần như toàn xanh dương nhạt -> 5 lỗi sát nhau hình chữ thập (test mũi tên chỉ lỗi)
         if b > 200 and r < 130 and g < 170 and b - r > 80:
             box = lambda y, x: [y, x, y + 40, x + 80]
             return GrammarResult(task_summary="Bài giả lập lỗi sát nhau", message="Con chú ý chia động từ nhé.", corrections=[
-                Correction(type="box", target_2d=[], box_2d=box(400, 460), wrong="go", correct="goes", reason="Ngôi thứ 3 số ít"),
-                Correction(type="box", target_2d=[], box_2d=box(340, 460), wrong="play", correct="plays", reason="Ngôi thứ 3 số ít"),
-                Correction(type="box", target_2d=[], box_2d=box(460, 460), wrong="have", correct="has", reason="Ngôi thứ 3 số ít"),
-                Correction(type="box", target_2d=[], box_2d=box(400, 350), wrong="do", correct="does", reason="Ngôi thứ 3 số ít"),
-                Correction(type="box", target_2d=[], box_2d=box(400, 570), wrong="watch", correct="watches", reason="Ngôi thứ 3 số ít"),
+                Correction(number="3", type="box", target_2d=[], box_2d=box(400, 460), wrong="go", correct="goes", reason="Ngôi thứ 3 số ít"),
+                Correction(number="1", type="box", target_2d=[], box_2d=box(340, 460), wrong="play", correct="plays", reason="Ngôi thứ 3 số ít"),
+                Correction(number="5", type="box", target_2d=[], box_2d=box(460, 460), wrong="have", correct="has", reason="Ngôi thứ 3 số ít"),
+                Correction(number="2", type="box", target_2d=[], box_2d=box(400, 350), wrong="do", correct="does", reason="Ngôi thứ 3 số ít"),
+                Correction(number="4", type="box", target_2d=[], box_2d=box(400, 570), wrong="watch", correct="watches", reason="Ngôi thứ 3 số ít"),
             ])
     return GrammarResult(
         task_summary="Chia động từ thì hiện tại đơn (bản giả lập)",
         corrections=[
-            Correction(type="box", target_2d=[], box_2d=[200, 300, 260, 420], wrong="go", correct="goes", reason="Ngôi thứ 3 số ít thêm -es"),
-            Correction(type="box", target_2d=[], box_2d=[480, 150, 540, 230], wrong="a", correct="an", reason="Trước nguyên âm dùng an"),
+            Correction(number="", type="box", target_2d=[], box_2d=[200, 300, 260, 420], wrong="go", correct="goes", reason="Ngôi thứ 3 số ít thêm -es"),
+            Correction(number="", type="box", target_2d=[], box_2d=[480, 150, 540, 230], wrong="a", correct="an", reason="Trước nguyên âm dùng an"),
         ],
         message="Con làm bài rất cẩn thận! Con nhớ với he/she/it thì động từ thêm s/es nhé. Cố lên con!",
     )

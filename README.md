@@ -9,7 +9,7 @@
 
 - **Đáp án theo lớp (tuỳ chọn):** mỗi lớp (k1.1 … k7) có một đáp án video và một đáp án ngữ pháp, lưu lâu dài. Câu nào có trong đáp án thì Gemini chấm theo đáp án, câu nào không có thì Gemini tự giải.
 - **Thư mục theo dõi:** lưu ảnh/video từ Zalo vào thư mục theo lớp (`bai-nop/k3.1/`...), app tự chấm theo đáp án của lớp đó và chuyển file vào `da-cham/`.
-- **Lưu kết quả 30 ngày:** gửi lại đúng file đó với cùng đáp án thì ứng dụng lấy kết quả đã lưu, không gọi Gemini nữa. Có trang lịch sử để xem lại. Quá 30 ngày thì kết quả tự xoá.
+- **Lưu kết quả 3 ngày:** gửi lại đúng file đó với cùng đáp án thì ứng dụng lấy kết quả đã lưu, không gọi Gemini nữa. Có trang lịch sử để xem lại. Quá 3 ngày thì kết quả tự xoá (đổi bằng `RETENTION_DAYS`). Mục "Lịch sử chấm" hiện dung lượng đang dùng và có nút **Xoá cache** để xoá hết ngay.
 
 ## Chạy bằng Docker (Windows / Mac / Linux)
 
@@ -111,7 +111,7 @@ Nếu mở từ điện thoại qua địa chỉ `http://192.168.x.x`, trình du
 
 ```
 app/main.py        API FastAPI: chấm bài, lớp/đáp án, lịch sử
-app/db.py          SQLite: đáp án theo lớp, kết quả chấm (cache 30 ngày), hàng chờ thư mục theo dõi
+app/db.py          SQLite: đáp án theo lớp, kết quả chấm (cache 3 ngày), hàng chờ thư mục theo dõi
 app/classes_store.py  danh sách lớp + học sinh trong lop-hoc/classes.json (git)
 app/service.py     logic chấm dùng chung (chọn AI, cache, giới hạn số bài chấm cùng lúc)
 app/qwen.py        gọi Alibaba Qwen (API tương thích OpenAI), xoay vòng model Qwen

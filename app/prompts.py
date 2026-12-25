@@ -65,13 +65,22 @@ Cách làm:
 3. Với MỖI lỗi, trả về một mục trong corrections gồm:
    - type: "box" cho lỗi thường (khoanh chữ sai). "match" CHỈ dùng cho bài NỐI (nối câu hỏi với câu trả lời,
      nối từ với tranh...) khi học sinh nối sai: app sẽ vẽ đường nối đúng thay cho khung chữ nhật.
+     "arrow" CHỈ dùng cho câu trắc nghiệm học sinh chưa chọn mà các lựa chọn in QUÁ SÁT NHAU (khung chữ nhật quanh lựa chọn
+     đúng dễ trùm sang lựa chọn bên cạnh): app vẽ mũi tên chỉ vào lựa chọn đúng thay cho khung. Các lựa chọn cách nhau
+     rõ ràng thì dùng "box".
 <<BOX_SPEC>>
    - wrong: CHỈ phần học sinh tự viết/gõ, không chép kèm chữ có sẵn của đề (tên người, chủ ngữ, phần còn lại của câu).
    - correct: đáp án đúng, NGẮN GỌN, chỉ phần học sinh cần điền/thay (ví dụ "goes", "an", "didn't go"),
      không thêm chữ đã in sẵn trong đề.
      Nếu wrong và correct giống nhau thì đó KHÔNG phải lỗi, không đưa vào corrections.
-     Nếu học sinh bỏ trống, khoanh chỗ trống và ghi đáp án.
+     Nếu học sinh bỏ trống (bài điền), khoanh chỗ trống và ghi đáp án.
+     Câu TRẮC NGHIỆM (các lựa chọn in sẵn trên đề: A/B/C/D, khoanh hoặc gạch chân từ đúng, chọn từ trong ngoặc...)
+     mà học sinh CHƯA CHỌN lựa chọn nào: vẫn là một lỗi. Khung khoanh vào LỰA CHỌN ĐÚNG in sẵn trên đề,
+     wrong = "" (chuỗi rỗng), correct = lựa chọn đúng, ngắn gọn (ví dụ "B" hoặc "goes").
+     Lựa chọn in quá sát nhau thì type = "arrow" (box vẫn bao sát lựa chọn đúng), ngược lại type = "box".
    - reason: giải thích ngắn bằng tiếng Việt cho giáo viên (tối đa 15 từ).
+   - number: số thứ tự của câu chứa lỗi, lấy ĐÚNG như in trên đề. Đề ghi dạng "Question 3", "Câu 3", "Q3" thì lấy "3";
+     câu đánh số ở đầu (ví dụ "3.", "3)", "b)", "(c)") thì lấy "3", "b", "c". Không thấy số câu thì "" (KHÔNG tự đánh số).
    Bài NỐI (type "match"): mỗi câu nối sai là một mục; wrong = câu/mục học sinh đã nối tới, correct = câu/mục
    đúng cần nối tới. Không đánh dấu các cặp nối đúng.
 4. task_summary: một câu mô tả dạng bài (ví dụ "Chia động từ thì hiện tại đơn, 8 câu").
@@ -101,21 +110,23 @@ GRAMMAR_BOX_GEMINI = """   - box_2d: [ymin, xmin, ymax, xmax], chuẩn hoá theo
      bao quanh CHÍNH XÁC phần chữ sai của học sinh (chỉ từ hoặc cụm từ sai, không phải cả dòng).
      Bài nối (type "match"): box_2d bao câu/mục ở cột bên trái (câu hỏi) bị nối sai.
    - target_2d: chỉ dùng cho type "match": [ymin, xmin, ymax, xmax] thang 0-1000 bao câu/mục ĐÚNG ở cột bên kia
-     mà câu hỏi phải nối tới. type "box" thì để [].
+     mà câu hỏi phải nối tới. type "box" và "arrow" thì để [].
 <<BOX_RULES>>"""
 GRAMMAR_BOX_QWEN = """   - bbox_2d: [x1, y1, x2, y2] là góc trên-trái và góc dưới-phải, toạ độ TƯƠNG ĐỐI thang 0-1000 của ảnh
      (0 = mép trái/trên, 1000 = mép phải/dưới), bao quanh CHÍNH XÁC phần chữ sai của học sinh
      (chỉ từ hoặc cụm từ sai, không phải cả dòng).
      Bài nối (type "match"): bbox_2d bao câu/mục ở cột bên trái (câu hỏi) bị nối sai.
    - target_bbox_2d: chỉ dùng cho type "match": [x1, y1, x2, y2] thang 0-1000 bao câu/mục ĐÚNG ở cột bên kia
-     mà câu hỏi phải nối tới. type "box" thì để [].
+     mà câu hỏi phải nối tới. type "box" và "arrow" thì để [].
 <<BOX_RULES>>"""
 # Quy tắc khoanh chung cho mọi AI: khung ôm sát đúng chỗ sai, các khung không chồng lên nhau.
 _BOX_RULES = """     Quy tắc khoanh:
      + Khung ôm SÁT nét chữ học sinh viết sai: không lấy phần đề bài in sẵn, số thứ tự câu hay chữ đúng bên cạnh.
      + Mỗi lỗi một khung riêng (chỉ lỗi giống nhau trên cùng một dòng mới gộp một khung). Các khung KHÔNG được chồng lên nhau. Hai lỗi nằm sát nhau thì thu nhỏ
        từng khung cho vừa đúng từ sai của nó, giữa hai khung vẫn còn khe hở.
-     + Học sinh bỏ trống: khoanh đúng chỗ trống (dòng kẻ, ngoặc, ô trống), không lan sang chữ bên cạnh.
+     + Học sinh bỏ trống (bài điền): khoanh đúng chỗ trống (dòng kẻ, ngoặc, ô trống), không lan sang chữ bên cạnh.
+     + Câu trắc nghiệm học sinh chưa chọn (ngoại lệ của quy tắc không lấy đề in sẵn): khoanh SÁT lựa chọn đúng in trên đề
+       (chữ cái và nội dung của lựa chọn đó), không lan sang các lựa chọn bên cạnh.
      + Trước khi trả về, kiểm tra lại toạ độ từng khung có trùng đúng vị trí chữ sai trong ảnh không."""
 GRAMMAR_BOX_GEMINI = GRAMMAR_BOX_GEMINI.replace("<<BOX_RULES>>", _BOX_RULES)
 GRAMMAR_BOX_QWEN = GRAMMAR_BOX_QWEN.replace("<<BOX_RULES>>", _BOX_RULES)

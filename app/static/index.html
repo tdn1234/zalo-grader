@@ -11,6 +11,12 @@
   body { margin:0; font:15px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; background:var(--bg); color:#1d2939; }
   header { background:#fff; border-bottom:1px solid var(--line); padding:14px 20px; display:flex; align-items:center; gap:12px; }
   header h1 { font-size:18px; margin:0; }
+  .ver { font-size:12px; color:var(--muted); text-decoration:none; border:1px solid var(--line); border-radius:99px; padding:1px 8px; margin-left:-4px; }
+  .ver:hover { color:#2e6bd6; border-color:#2e6bd6; }
+  #relNotes { border:1px solid var(--line); border-radius:14px; padding:20px 22px; width:min(720px, 92vw); max-height:85vh; box-shadow:0 20px 50px rgba(16,24,40,.25); }
+  #relNotes::backdrop { background:rgba(16,24,40,.45); }
+  #rnBody h2 { font-size:17px; margin:18px 0 6px; } #rnBody h1 { font-size:20px; margin:0 0 8px; }
+  #rnBody ul { margin:4px 0; padding-left:22px; } #rnBody li { margin:3px 0; } #rnBody p { margin:6px 0; color:var(--muted); }
   header { position:relative; }
   header .status { margin-left:auto; font-size:13px; color:var(--muted); }
   .mdl-btn { font-size:13px; padding:4px 10px; }
@@ -23,6 +29,10 @@
   .tag.p-gemini { background:#eef4ff; color:#2e6bd6; }
   .tag.paid { background:#fff4e5; color:#b54708; font-weight:600; }
   .tag.free { background:#ecfdf3; color:#067647; }
+  /* miễn phí / trả phí trên card: to, nền đậm chữ trắng cho dễ nhìn */
+  .tag.fee { font-size:14px; font-weight:700; padding:3px 10px; color:#fff; vertical-align:middle; }
+  .tag.fee.paid { background:#b54708; }
+  .tag.fee.free { background:#067647; }
   .mdl-btn.warn { border-color:#fdb022; color:#b54708; }
   .mdl-btn.bad { border-color:var(--red); color:var(--red); }
   .mdl-pop { position:absolute; right:20px; top:52px; z-index:40; background:#fff; border:1px solid var(--line); border-radius:10px; box-shadow:0 8px 24px rgba(16,24,40,.12); padding:10px 12px; width:min(560px, 95vw); font-size:13px; }
@@ -123,7 +133,8 @@
   .card-head select.card-cls, .card-head input.student { font-size:16px; font-weight:600; color:var(--red); padding:6px 10px; }
   .card-head input.student { width:210px; }
   .card-head input.student::placeholder { color:#f4a6a6; font-weight:400; }
-  .card-head select.card-cls:disabled { opacity:1; }
+  .card-head select.card-cls:disabled { opacity:1; appearance:none; background:#f9fafb; }
+  #counter { white-space:nowrap; }
   /* Nhãn loại bài */
   .tag.k-grammar, .tag.k-speaking { font-size:13px; font-weight:600; padding:3px 10px; }
   .tag.k-grammar { background:#f4ebff; color:#6941c6; }
@@ -136,8 +147,8 @@
   #clsSumBar { background:#fff; border:1px solid #c7d7fe; border-radius:99px; padding:1px 8px; margin-left:4px; font-size:12px; }
   .panel-close { display:flex; justify-content:center; margin-top:10px; }
   #ansRevert:not(:disabled) { border-color:#667085; color:#344054; font-weight:600; }
-  button.remove, button.btn-close, #clear { background:#fef3f2; border-color:#f04438; color:#d92d20; font-weight:600; }
-  button.remove:hover, button.btn-close:hover, #clear:hover { background:#d92d20; border-color:#d92d20; color:#fff; }
+  button.remove, button.btn-close, #clear, #cacheClear { background:#fef3f2; border-color:#f04438; color:#d92d20; font-weight:600; }
+  button.remove:hover, button.btn-close:hover, #clear:hover, #cacheClear:hover:not(:disabled) { background:#d92d20; border-color:#d92d20; color:#fff; }
   button.done-btn { background:#ecfdf3; font-weight:600; }
   button.done-btn:hover { background:var(--ok); color:#fff; }
   #ansToggle { background:#f0fdf9; border-color:#15b79e; color:#107569; font-weight:600; }
@@ -148,6 +159,15 @@
   #clsMgrToggle:hover { background:#e0eaff; }
   button.copy-all { background:#eff8ff; border-color:#1570ef; color:#175cd3; font-weight:600; }
   button.copy-all:hover:not(:disabled) { background:#d1e9ff; }
+  button.copy-picked { background:#f4f3ff; border-color:#6172f3; color:#3538cd; font-weight:600; }
+  button.copy-picked:hover:not(:disabled) { background:#e0eaff; }
+  .card-head .pick { display:flex; align-items:center; gap:4px; font-size:14px; font-weight:600; color:#3538cd; cursor:pointer; white-space:nowrap; }
+  .card-head .pick[hidden] { display:none; }
+  .card-head .pick input { width:18px; height:18px; cursor:pointer; }
+  /* card kéo thả: lớp + tên chỉ hiển thị theo thanh trên */
+  .card-head input.student[readonly] { background:#f9fafb; cursor:default; }
+  .paid-banner { background:#fffaeb; border:1px solid #f79009; color:#b54708; border-radius:10px; padding:8px 14px; margin-bottom:10px; font-weight:600; font-size:14px; }
+  .paid-banner[hidden] { display:none; }
   #copyHelp { border:1px solid var(--line); border-radius:14px; padding:20px 22px; width:min(620px, 92vw); box-shadow:0 20px 50px rgba(16,24,40,.25); }
   #copyHelp::backdrop { background:rgba(16,24,40,.45); }
   #copyHelp h3 { margin:0 0 8px; }
@@ -155,7 +175,7 @@
   #chCmdBox[hidden] { display:none; }
   #chCmd { flex:1; color:#fff; font-size:13px; overflow-wrap:anywhere; user-select:all; }
   .toolbar button { white-space:nowrap; flex:none; }
-  .copy-all-bottom { display:flex; justify-content:center; margin:18px 0; }
+  .copy-all-bottom { display:flex; justify-content:center; gap:10px; margin:18px 0; }
   .spinner { color:var(--muted); }
   .error { color:var(--red); }
   .msg { width:100%; min-height:120px; resize:vertical; }
@@ -179,6 +199,7 @@
 <body>
 <header>
   <h1>Chấm bài tiếng Anh</h1>
+  <a href="#" class="ver" id="verBtn" title="Xem ghi chú phát hành"></a>
   <label class="prov" title="AI dùng để chấm cả bài kéo thả lẫn thư mục theo dõi. Khởi động lại app thì về lựa chọn mặc định.">AI:
     <select id="provSel"><option value="gemini">Gemini (chỉ miễn phí)</option></select></label>
   <a href="/thong-ke.html" class="nav-link">Thống kê</a>
@@ -190,14 +211,15 @@
 <main>
   <label class="drop" id="drop">
     <strong>Kéo thả video / ảnh bài làm vào bất kỳ đâu trên trang, hoặc bấm vào đây để chọn file</strong>
-    <small>Video, audio → chấm phát âm · Ảnh → chấm ngữ pháp · Mỗi file là một bài, có thể chọn nhiều file cùng lúc</small>
-    <input type="file" id="picker" multiple accept="video/*,audio/*,image/*,.heic,.heif,.mov,.3gp,.amr" hidden>
+    <small>Video, audio → chấm phát âm · Ảnh, PDF → chấm ngữ pháp (PDF: mỗi trang một bài) · Mỗi file là một bài, có thể chọn nhiều file cùng lúc</small>
+    <input type="file" id="picker" multiple accept="video/*,audio/*,image/*,.heic,.heif,.mov,.3gp,.amr,.pdf,application/pdf" hidden>
   </label>
   <div class="cards-zone">
   <div class="sticky-top" id="stickyTop">
+  <div class="paid-banner" id="paidBanner" hidden></div>
   <div class="classbar">
     <label class="big">Lớp: <select id="clsSel"></select></label>
-    <label class="big">Học sinh: <input type="text" id="stuInp" placeholder="Chọn học sinh (bắt buộc)" title="Đổi ở đây thì tất cả bài kéo thả đổi theo. Muốn đổi riêng một bài thì sửa tên trên bài đó."></label>
+    <label class="big">Học sinh: <input type="text" id="stuInp" placeholder="Chọn học sinh (bắt buộc)" title="Đổi ở đây thì tất cả bài kéo thả đổi theo (lớp và tên trên từng bài chỉ để xem)."></label>
     <button id="ansToggle">✎ Sửa đáp án</button>
     <button id="clsMgrToggle">👥 Lớp &amp; học sinh <span class="cls-sum" id="clsSumBar" title="Tổng số lớp và học sinh (học sinh học 2 lớp được đếm ở cả hai lớp)"></span></button>
     <span class="muted" id="ansInfo"></span>
@@ -237,6 +259,7 @@
     <span id="counter"></span><span id="tokens"></span>
     <button id="startBtn" class="primary" disabled title="Gửi các bài đang chờ cho AI chấm">▶ Bắt đầu chấm</button>
     <button class="copy-all" disabled title="Copy mọi ảnh kéo thả còn lỗi sai, dán một lần vào Zalo ra các ảnh rời">📋 Copy tất cả ảnh có lỗi</button>
+    <button class="copy-picked" disabled title="Copy các ảnh có lỗi đã tick ô &quot;Chọn&quot; trên card">☑ Copy ảnh đã chọn</button>
     <button id="clear">Xoá tất cả</button>
   </div>
   </div>
@@ -262,12 +285,15 @@
       <select id="hClass"></select>
       <input type="text" id="hQ" placeholder="Tìm tên học sinh / tên file">
       <button id="hReload">Tải lại</button>
+      <span class="spacer"></span>
+      <span class="muted" id="cacheInfo"></span>
+      <button id="cacheClear" title="Xoá mọi kết quả chấm đã lưu (cache, lịch sử, ảnh bài làm). Đáp án lớp và thống kê vẫn giữ">🗑 Xoá cache</button>
     </div>
     <table class="htable"><thead><tr><th>Ngày chấm</th><th>Loại</th><th>Lớp</th><th>Học sinh / file</th><th>Tóm tắt</th><th></th></tr></thead>
       <tbody id="hBody"></tbody></table>
   </details>
 
-  <div class="copy-all-bottom"><button class="copy-all" disabled title="Copy mọi ảnh kéo thả còn lỗi sai, dán một lần vào Zalo ra các ảnh rời">📋 Copy tất cả ảnh có lỗi</button></div>
+  <div class="copy-all-bottom"><button class="copy-all" disabled title="Copy mọi ảnh kéo thả còn lỗi sai, dán một lần vào Zalo ra các ảnh rời">📋 Copy tất cả ảnh có lỗi</button><button class="copy-picked" disabled title="Copy các ảnh có lỗi đã tick ô &quot;Chọn&quot; trên card">☑ Copy ảnh đã chọn</button></div>
 
 </main>
 <dialog id="copyHelp">
@@ -276,6 +302,10 @@
   <div id="chCmdBox"><code id="chCmd"></code><button id="chCopy">Copy lệnh</button></div>
   <p class="muted" id="chNote"></p>
   <div class="row"><button class="primary" id="chRetry">Thử lại</button><button id="chDownload">Tải ảnh về máy</button><span class="spacer"></span><button class="btn-close" id="chClose">✕ Đóng</button></div>
+</dialog>
+<dialog id="relNotes">
+  <div id="rnBody"></div>
+  <div class="row"><span class="spacer"></span><button class="btn-close" id="rnClose">✕ Đóng</button></div>
 </dialog>
 <div class="toast" id="toast"></div>
 <div class="drop-overlay" id="dropOverlay" hidden><div>Thả file vào đây để chấm</div></div>
@@ -337,7 +367,6 @@ function usageLine(u, addToSession) {
 // ---------- khởi tạo ----------
 fetch('/api/health').then(r => r.json()).then(h => {
   $('#status').textContent = h.mock ? 'CHẾ ĐỘ GIẢ LẬP' : '';
-  $('#hInfo').textContent = `(tự xoá sau ${h.retention_days} ngày)`;
 }).catch(() => $('#status').textContent = 'Không kết nối được server');
 
 $('#picker').addEventListener('change', e => { addFiles(e.target.files); e.target.value = ''; });
@@ -397,7 +426,7 @@ async function loadClasses(renamed = null) {   // renamed = { from, to }: giữ 
   const h = $('#hClass'), hv = h.value;
   h.innerHTML = '<option value="">Tất cả lớp</option>' + classes.map(c => `<option>${esc(c.name)}</option>`).join('');
   h.value = hv;
-  $$('select.card-cls:not([disabled])').forEach(s => { const v = renamed && s.value === renamed.from ? renamed.to : s.value; s.innerHTML = classOptions(v); });
+  $$('#cards .card').filter(c => c._source === 'upload').map(c => $('.card-cls', c)).forEach(s => { const v = renamed && s.value === renamed.from ? renamed.to : s.value; s.innerHTML = classOptions(v); });
   fillAnswerPanel();
   renderClsMgr();
   $$('.card').forEach(c => c._updSaveAns?.());
@@ -669,22 +698,22 @@ const studentName = card => { const v = $('.student', card).value.trim(); return
 function ensureStudent(cards) {
   const miss = cards.find(c => !$('.student', c).value.trim());
   if (!miss) return true;
-  const el = miss._source === 'upload' && !$('#stuInp').value.trim() ? $('#stuInp') : $('.student', miss);
+  const el = miss._source === 'upload' ? $('#stuInp') : $('.student', miss);   // card kéo thả: tên chỉ đổi ở thanh trên
   el.classList.add('need'); el.focus();
   toast(`Chưa chọn học sinh. Chọn tên, hoặc chọn "${NO_NAME}" nếu không muốn ghi tên.`, 3500);
   return false;
 }
 
 // ---------- gợi ý tên học sinh khi gõ ----------
-// Ô "Học sinh" ở thanh trên và ô tên trên card kéo thả: gợi ý học sinh MỌI lớp (lớp đang chọn lên đầu, kèm tên lớp);
-// chọn một tên thì lớp tự đổi theo học sinh đó (thanh trên: mọi card kéo thả đổi theo; trên card: chỉ card đó).
+// Ô "Học sinh" ở thanh trên: gợi ý học sinh MỌI lớp (lớp đang chọn lên đầu, kèm tên lớp);
+// chọn một tên thì lớp tự đổi theo học sinh đó, mọi card kéo thả đổi theo. Ô tên trên card kéo thả chỉ để xem (readonly).
 // Card thư mục/lịch sử: chỉ gợi ý theo lớp của card (lớp của card cố định).
 const acBox = document.createElement('div');
 acBox.id = 'acBox'; acBox.hidden = true; document.body.append(acBox);
 let acInput = null, acItems = [], acIdx = -1;
 const isStudentInput = el => el && (el.id === 'stuInp' || el.classList?.contains('student'));
-// ô tên ở thanh trên + card kéo thả -> gợi ý mọi lớp, được tự đổi lớp theo học sinh
-const isSharedInput = el => el.id === 'stuInp' || el.closest('.card')?._source === 'upload';
+// ô tên ở thanh trên -> gợi ý mọi lớp, được tự đổi lớp theo học sinh
+const isSharedInput = el => el.id === 'stuInp';
 
 function classForInput(input) {
   const card = input.closest('.card');
@@ -728,18 +757,8 @@ function acShow(input) {
 }
 function acHide() { acBox.hidden = true; acItems = []; acIdx = -1; }
 
-// Chọn lớp theo học sinh: ô tên ở thanh trên -> đổi lớp chung; ô tên trên card -> chỉ đổi lớp của card đó.
+// Chọn lớp theo học sinh (ô tên ở thanh trên) -> đổi lớp chung, mọi card kéo thả đổi theo.
 function selectClassOf(cls, input) {
-  const card = input.closest('.card');
-  if (card) {
-    const sel = $('.card-cls', card);
-    if (!cls || sel.value === String(cls.id)) return;
-    sel.value = String(cls.id);
-    card._updSaveAns?.();
-    if ((card._state === 'done' || card._state === 'error')
-      && confirm(`Chấm lại bài này theo đáp án của lớp ${cls.name}?`)) enqueue(card, false);
-    return;
-  }
   if (!cls || String(cls.id) === lastClass) return;
   saveBeforeSwitch();
   syncClass(cls.id);
@@ -783,7 +802,7 @@ document.addEventListener('change', e => {
   if (owners.length === 1) selectClassOf(owners[0], input);
 });
 document.addEventListener('focusin', e => {
-  if (!isStudentInput(e.target)) return;
+  if (!isStudentInput(e.target) || e.target.readOnly) return;
   if (isNoName(e.target.value)) e.target.select();   // gõ tên mới thì thay luôn chữ "Không tên"
   acShow(e.target);
 });
@@ -816,6 +835,8 @@ window.addEventListener('scroll', markStuck, { passive: true });
 
 // ---------- hàng đợi ----------
 const IMAGE_EXT = /\.(jpe?g|png|webp|heic|heif|bmp|gif)$/i;
+const PDF_EXT = /\.pdf$/i;
+const isPdf = file => file.type === 'application/pdf' || PDF_EXT.test(file.name);
 const MEDIA_EXT = /\.(mp4|mov|m4v|3gp|webm|mkv|avi|mp3|m4a|aac|wav|ogg|opus|amr|flac)$/i;
 // Trình duyệt đôi khi không biết loại file (.heic, .mov, .3gp...) -> đoán theo đuôi file
 function kindOf(file) {
@@ -827,7 +848,10 @@ function kindOf(file) {
 function addFiles(list) {
   const skipped = [];
   let added = 0;
+  const pdfs = [...list].filter(f => isPdf(f) && f.size);
+  pdfs.forEach(splitPdf);
   for (const file of list) {
+    if (pdfs.includes(file)) continue;
     const kind = kindOf(file);
     if (!kind) { skipped.push(`${file.name} (không phải video/ảnh)`); continue; }
     if (!file.size) { skipped.push(`${file.name} (file rỗng, có thể chưa tải xong)`); continue; }
@@ -843,6 +867,22 @@ function addFiles(list) {
   } else if (skipped.length) {
     toast('Bỏ qua: ' + skipped.join(', '), 4000);
   }
+}
+
+// PDF: server vẽ mỗi trang thành ảnh (grammar.pdf_pages), mỗi trang thành một card ảnh "tên - trang N.jpg", chấm như ảnh
+let pdfSplitting = 0;
+async function splitPdf(file) {
+  pdfSplitting++;
+  toast(`Đang tách trang PDF ${file.name}…`, 2500);
+  try {
+    const fd = new FormData(); fd.append('file', file);
+    const { pages } = await api('/api/pdf-pages', { method: 'POST', body: fd });
+    const base = file.name.replace(PDF_EXT, '');
+    const files = await Promise.all(pages.map(async (url, i) =>
+      new File([await (await fetch(url)).blob()], pages.length > 1 ? `${base} - trang ${i + 1}.jpg` : `${base}.jpg`, { type: 'image/jpeg' })));
+    addFiles(files);   // trang 1 thêm trước -> nằm dưới cùng, copy nhiều ảnh ra đúng thứ tự trang
+  } catch (err) { toast(`${file.name}: ${err.message}`, 5000); }
+  finally { pdfSplitting--; }
 }
 
 // ---------- bài chờ chấm + đồng bộ lớp/tên trên các card kéo thả ----------
@@ -888,7 +928,7 @@ $('#startBtn').addEventListener('click', async () => {
   updateStartBtn();
 });
 
-// Đổi lớp ở thanh trên hoặc trên một card kéo thả -> mọi card kéo thả đổi theo
+// Đổi lớp ở thanh trên -> mọi card kéo thả đổi theo (lớp trên card kéo thả chỉ để xem)
 function syncClass(v) {
   setLastClass(v);
   const cards = uploadCards();
@@ -898,7 +938,7 @@ function syncClass(v) {
   if (graded.length && confirm(`Chấm lại ${graded.length} bài đã chấm theo đáp án của lớp mới?`) && ensureStudent(graded)) graded.forEach(c => enqueue(c, false));
 }
 
-// Đổi tên học sinh ở thanh trên -> mọi card kéo thả đổi theo. Sửa tên trên một card thì chỉ đổi card đó.
+// Đổi tên học sinh ở thanh trên -> mọi card kéo thả đổi theo (tên trên card kéo thả chỉ để xem)
 function syncStudent(v) {
   uploadCards().forEach(c => {
     $('.student', c).value = v;
@@ -956,7 +996,7 @@ function cancelRetry(card) {
 
 // ---------- hỏi lại trước khi tải lại / đóng trang ----------
 let ansReading = 0;   // số lượt AI đang đọc đáp án
-const pageBusy = () => running > 0 || ansReading > 0
+const pageBusy = () => running > 0 || ansReading > 0 || pdfSplitting > 0
   || uploadCards().some(c => ['waiting', 'queued', 'grading', 'retrying'].includes(c._state));
 window.addEventListener('beforeunload', e => { if (pageBusy()) { e.preventDefault(); e.returnValue = true; } });
 
@@ -999,20 +1039,22 @@ function createCard({ file, kind, name, classId = '', className = '', student = 
   card._source = source || (file ? 'upload' : 'history');
   card._audioUrl = audioUrl; card._inboxId = inboxId; card._note = note;
   const clsCtl = file
-    ? `<select class="card-cls" title="Lớp (đổi lớp sẽ chấm lại theo đáp án của lớp mới)">${classOptions(classId)}</select>`
+    ? `<select class="card-cls" disabled title="Đổi lớp ở thanh trên">${classOptions(classId)}</select>`
     : `<select class="card-cls" disabled><option>${esc(className || 'Không chọn lớp')}</option></select>`;
   card.innerHTML = `
     <div class="card-head">
       <span class="tag k-${kind}">${kind === 'speaking' ? 'Phát âm' : 'Ngữ pháp'}</span>
       <span class="name" title="${esc(name)}">${esc(name)}</span>
       ${clsCtl}
-      <input type="text" class="student" placeholder="Chọn học sinh (bắt buộc)" value="${esc(student)}">
+      <input type="text" class="student" placeholder="${file ? 'Chọn học sinh ở thanh trên' : 'Chọn học sinh (bắt buộc)'}" value="${esc(student)}"${file ? ' readonly title="Đổi tên ở thanh trên"' : ''}>
+      ${file ? '<label class="pick" hidden title="Chọn ảnh này để bấm &quot;Copy ảnh đã chọn&quot;"><input type="checkbox"> Chọn</label>' : ''}
       <div class="actions"><button class="retry" title="Gọi Gemini chấm mới, bỏ qua kết quả đã lưu" ${file ? '' : 'hidden'}>Chấm lại</button>${card._source === 'inbox' ? '<button class="done-btn" title="Đã copy và gửi Zalo xong, ẩn card này">✓ Xong</button>' : ''}<button class="remove" title="Đóng card (không xoá lịch sử)">✕</button></div>
     </div>
     <div class="meta"></div>
     <div class="body"><div class="spinner">Đang chờ…</div></div>`;
   $('.retry', card).onclick = () => { if (ensureStudent([card])) enqueue(card, true); };
-  $('.remove', card).onclick = () => { cancelRetry(card); card.remove(); updateStartBtn(); };
+  $('.remove', card).onclick = () => { cancelRetry(card); card.remove(); updateStartBtn(); updateCopyAll(); };
+  if (file) $('.pick input', card).onchange = updateCopyAll;
   if (card._source === 'inbox') $('.done-btn', card).onclick = async () => {
     try { await api(`/api/inbox/${inboxId}/done`, { method: 'POST' }); card.remove(); ibShown.delete(inboxId); updateTitle(); }
     catch (e) { toast(e.message); }
@@ -1033,7 +1075,9 @@ function createCard({ file, kind, name, classId = '', className = '', student = 
   return card;
 }
 
-const feeTag = paid => paid ? '<span class="tag paid">trả phí</span>' : '<span class="tag free">miễn phí</span>';
+// big: trên card (to, nổi bật); bảng lịch sử giữ cỡ nhỏ
+const feeTag = (paid, big = false) => paid ? `<span class="tag paid${big ? ' fee' : ''}">${big ? '💰 ' : ''}trả phí</span>`
+  : `<span class="tag free${big ? ' fee' : ''}">miễn phí</span>`;
 
 function showResult(card, d) {
   card._resultId = d.id;
@@ -1041,7 +1085,7 @@ function showResult(card, d) {
   const pv = d.provider || d.usage?.provider || 'gemini';
   // giờ chấm + AI, model, miễn phí / trả phí (với bài lấy từ bộ nhớ: của lần chấm gốc)
   const when = fmtDate(d.created_at) + (d.usage?.model
-    ? ` bằng <span class="tag p-${pv}">${pv === 'alibaba' ? 'Alibaba' : 'Gemini'}</span> <b>${esc(d.usage.model)}</b> ${feeTag(d.paid)}` : '');
+    ? ` bằng <span class="tag p-${pv}">${pv === 'alibaba' ? 'Alibaba' : 'Gemini'}</span> <b>${esc(d.usage.model)}</b> ${feeTag(d.paid, true)}` : '');
   const ans = d.answer ? `theo đáp án lớp <b>${esc(d.class_name)}</b>` : (d.class_name ? `lớp ${esc(d.class_name)}, chưa có đáp án → AI tự chấm` : 'không dùng đáp án');
   const fb = d.usage?.fallback;
   const note = card._note ? `<br><span class="warn">⚠ ${esc(card._note)}</span>` : '';
@@ -1238,7 +1282,7 @@ function renderGrammar(card, d) {
     const row = document.createElement('div');
     row.className = 'corr';
     row.innerHTML = `<input type="checkbox" ${c.on ? 'checked' : ''}>
-      <div>${c.type === 'match' ? '<b>Nối:</b> ' : ''}<span class="wrong">${esc(c.wrong)}</span> → <input type="text" value="${esc(c.correct)}"></div>
+      <div>${c.number ? `<b>Câu ${esc(c.number)}:</b> ` : ''}${c.type === 'match' ? '<b>Nối:</b> ' : ''}${c.wrong ? `<span class="wrong">${esc(c.wrong)}</span>` : '<span class="muted">Chưa chọn</span>'} → <input type="text" value="${esc(c.correct)}"></div>
       <div class="reason">${esc(c.reason)}</div>`;
     $('input[type=checkbox]', row).onchange = e => { state[i].on = e.target.checked; draw(); saveAll(); };
     $('input[type=text]', row).oninput = e => { state[i].correct = e.target.value; draw(); saveAll(); };
@@ -1279,6 +1323,8 @@ function renderGrammar(card, d) {
     const items = on.filter(c => !(c.type === 'match' && c.target_2d?.length === 4)).map(c => {
       const [x, y, w, h] = toRect(c.box_2d);
       const it = { box: [x - pad, y - pad, w + pad * 2, h + pad * 2], text: (c.correct || '').trim() };
+      it.num = String(c.number || '').trim();   // số câu: chỉ ghi trước chữ đáp án khi phải dời chữ ra xa (có mũi tên)
+      it.pointer = c.type === 'arrow' && !!it.text;   // trắc nghiệm, lựa chọn sát nhau: không khung, mũi tên từ chữ đáp án chỉ vào lựa chọn đúng
       it.fs = Math.round(Math.min(Math.max(h * 0.95, W / 45), W / 18));
       return it;
     });
@@ -1287,15 +1333,19 @@ function renderGrammar(card, d) {
       if (!it.text) continue;
       const fs = it.fs;
       ctx.font = `bold ${fs}px ${HAND_FONT}`;
-      const tw = ctx.measureText(it.text).width, th = fs * 1.2, gap = pad * 2;
+      let tw = ctx.measureText(it.text).width;
+      const th = fs * 1.2, gap = pad * 2;
       const [bx, by, bw, bh] = it.box, cy = by + bh / 2;
       const cands = [[bx + bw + gap, cy - th / 2], [bx - gap - tw, cy - th / 2], [bx + (bw - tw) / 2, by - gap - th], [bx + (bw - tw) / 2, by + bh + gap]];
       const others = [...boxes.filter(o => o !== it.box), ...placed];
-      let rect = cands.map(([cx, cy2]) => [cx, cy2, tw, th])
+      let rect = it.pointer ? null : cands.map(([cx, cy2]) => [cx, cy2, tw, th])
         .find(r => r[0] >= 0 && r[1] >= 0 && r[0] + tw <= W && r[1] + th <= H && !others.some(o => rectsHit(o, r)));
       if (!rect) {
+        // các câu sát nhau: chữ đáp án nằm xa lỗi -> ghi thêm số câu ("3. goes") cho dễ biết sửa câu nào
+        if (it.num) { it.text = `${it.num}. ${it.text}`; tw = ctx.measureText(it.text).width; }
         inkGrid = inkGrid || buildInkGrid(img);
         const all = [...boxes, ...placed], target = [bx + bw / 2, by + bh / 2];
+        if (it.pointer) { const d = th * 1.6; all.push([bx - d, by - d, bw + d * 2, bh + d * 2]); }   // mũi tên đủ dài để nhìn thấy
         const near = s => s && Math.hypot(s.x + tw / 2 - target[0], s.y + th / 2 - target[1]) <= Math.max(W, H) * 0.3;
         // mũi tên không được cắt ngang khung lỗi khác
         const clear = (sx, sy) => { const r = [sx, sy, tw, th], a = edgePoint(r, target), e = edgePoint(it.box, [sx + tw / 2, sy + th / 2]);
@@ -1306,7 +1356,8 @@ function renderGrammar(card, d) {
         if (s) {
           rect = [s.x, s.y, tw, th];
           it.arrow = [edgePoint(rect, target), edgePoint(it.box, [s.x + tw / 2, s.y + th / 2])];
-        } else {   // không còn chỗ nào: đặt bên phải (kẹp trong ảnh) như cũ
+        } else {   // không còn chỗ nào: đặt bên phải (kẹp trong ảnh) như cũ; mũi tên không vẽ được thì khoanh khung
+          it.pointer = false;
           rect = [Math.min(Math.max(0, cands[0][0]), W - tw), Math.min(Math.max(0, cands[0][1]), H - th), tw, th];
         }
       }
@@ -1357,7 +1408,7 @@ function renderGrammar(card, d) {
     ctx.textBaseline = 'middle';
     for (const it of items) {
       ctx.strokeStyle = RED; ctx.lineWidth = lw;
-      ctx.strokeRect(...it.box);
+      if (!it.pointer) ctx.strokeRect(...it.box);
       if (!it.text) continue;
       ctx.font = `bold ${it.fs}px ${HAND_FONT}`;
       ctx.lineJoin = 'round'; ctx.lineWidth = Math.max(3, it.fs / 5); ctx.strokeStyle = 'rgba(255,255,255,.9)';
@@ -1366,7 +1417,7 @@ function renderGrammar(card, d) {
       ctx.fillText(it.text, it.tx, it.ty);
     }
     ctx.restore();
-    canvas.dataset.layout = JSON.stringify(items.map(i => ({ box: i.box, rect: i.rect || null, arrow: i.arrow || null })));   // dùng cho test
+    canvas.dataset.layout = JSON.stringify(items.map(i => ({ box: i.box, rect: i.rect || null, arrow: i.arrow || null, pointer: !!i.pointer, text: i.text })));   // dùng cho test
     canvas.dataset.links = JSON.stringify(links);
     canvas.dataset.nameRect = '';
     if (label) {
@@ -1395,14 +1446,21 @@ function renderGrammar(card, d) {
 const COPY_HELPER = 'http://127.0.0.1:8765/copy';
 // card mới nằm trên cùng -> đảo lại để bài thả trước đứng trước
 const errorCards = () => uploadCards().filter(c => c._state === 'done' && c._kind === 'grammar' && c._errCanvas?.()).reverse();
+// ảnh có lỗi đã tick ô "Chọn" trên card
+const pickedCards = () => errorCards().filter(c => $('.pick input', c)?.checked);
+let copySource = errorCards;   // nhóm ảnh của lần copy gần nhất (cho nút Thử lại / Tải ảnh về máy)
 function updateCopyAll() {
-  const n = errorCards().length;
+  const ok = new Set(errorCards());
+  uploadCards().forEach(c => { const p = $('.pick', c); if (p) p.hidden = !ok.has(c); });   // chỉ ảnh còn lỗi mới chọn được
+  const n = ok.size, k = pickedCards().length;
   $$('.copy-all').forEach(b => { b.disabled = !n || copyingAll; b.textContent = copyingAll ? 'Đang copy…' : `📋 Copy tất cả ảnh có lỗi${n ? ` (${n} ảnh)` : ''}`; });
+  $$('.copy-picked').forEach(b => { b.disabled = !k || copyingAll; b.textContent = copyingAll ? 'Đang copy…' : `☑ Copy ảnh đã chọn${k ? ` (${k} ảnh)` : ''}`; });
 }
 let copyingAll = false;
 const imageName = card => { const s = $('.student', card).value.trim(); return !s || isNoName(s) ? 'bai' : s; };
-async function copyAllImages(asked = false) {
-  const cards = errorCards(); if (!cards.length || copyingAll) return;
+async function copyAllImages(asked = false, source = copySource) {
+  copySource = source;
+  const cards = source(); if (!cards.length || copyingAll) return;
   const names = [...new Set(cards.map(c => $('.student', c).value.trim()))];
   if (!asked && names.length > 1 && !confirm(`${cards.length} ảnh này của nhiều học sinh: ${names.join(', ')}. Vẫn copy chung?`)) return;
   if (cards.length === 1) { $('.copy-img', cards[0]).click(); return; }   // 1 ảnh: trình duyệt tự copy được
@@ -1417,7 +1475,7 @@ async function copyAllImages(asked = false) {
   } finally { copyingAll = false; updateCopyAll(); }
 }
 async function downloadAllImages() {
-  const cards = errorCards();
+  const cards = copySource();
   toast(`Đang tải ${cards.length} ảnh về máy. Chọn các ảnh trong thư mục tải xuống, Ctrl+C rồi Ctrl+V vào Zalo.`, 7000);
   for (const [i, c] of cards.entries()) {
     const a = document.createElement('a');
@@ -1451,7 +1509,8 @@ $('#chDownload').onclick = () => { $('#copyHelp').close(); downloadAllImages(); 
 $('#chCopy').onclick = () => navigator.clipboard.writeText($('#chCmd').textContent)
   .then(() => { $('#chCopy').textContent = '✓ Đã copy'; setTimeout(() => { $('#chCopy').textContent = 'Copy lệnh'; }, 1500); },
     () => getSelection().selectAllChildren($('#chCmd')));
-$$('.copy-all').forEach(b => { b.onclick = () => copyAllImages(); });
+$$('.copy-all').forEach(b => { b.onclick = () => copyAllImages(false, errorCards); });
+$$('.copy-picked').forEach(b => { b.onclick = () => copyAllImages(false, pickedCards); });
 
 // ---------- lưu kết quả vào đáp án ngữ pháp của lớp ----------
 // Kết quả chấm chỉ có câu sai, nên bấm nút mới gọi AI đọc lại ảnh để lập đáp án đầy đủ; giáo viên xem, sửa rồi mới lưu.
@@ -1576,8 +1635,35 @@ async function openResult(id) {
   } catch (e) { toast(e.message); }
 }
 
-$('#history').addEventListener('toggle', e => { if (e.target.open) loadHistory(); });
-$('#hKind').onchange = $('#hClass').onchange = $('#hReload').onclick = loadHistory;
+// ---------- dung lượng cache + nút xoá ----------
+const fmtMB = b => (b / 1048576).toLocaleString('vi-VN', { maximumFractionDigits: b < 10485760 ? 1 : 0 }) + ' MB';
+async function loadCacheInfo() {
+  let c;
+  try { c = await api('/api/cache'); } catch { return; }
+  $('#hInfo').textContent = `(tự xoá sau ${c.retention_days} ngày · ${fmt(c.count)} bài · ${fmtMB(c.bytes)})`;
+  $('#cacheInfo').textContent = `Cache: ${fmt(c.count)} bài · ${fmtMB(c.bytes)} (ảnh ${fmtMB(c.image_bytes)}) · file DB ${fmtMB(c.file_bytes)}`;
+  $('#cacheClear').disabled = !c.count;
+  return c;
+}
+$('#cacheClear').onclick = async () => {
+  if (pageBusy() || ibBusy) { toast('Đang chấm bài, đợi chấm xong rồi xoá cache.', 3500); return; }
+  const c = await loadCacheInfo();
+  if (!c?.count) return;
+  if (!confirm(`Xoá toàn bộ ${fmt(c.count)} kết quả chấm đã lưu (${fmtMB(c.bytes)})?\n\nLịch sử chấm và ảnh bài làm sẽ mất, không khôi phục được. Chấm lại bài cũ sẽ gọi AI lại.\nĐáp án của lớp và số liệu thống kê vẫn giữ.`)) return;
+  const btn = $('#cacheClear');
+  btn.disabled = true; btn.textContent = 'Đang xoá…';
+  try {
+    const r = await api('/api/cache', { method: 'DELETE' });
+    toast(`Đã xoá ${fmt(r.deleted)} kết quả · file DB còn ${fmtMB(r.file_bytes)}`, 3500);
+  } catch (e) { toast(e.message, 4000); }
+  btn.textContent = '🗑 Xoá cache';
+  loadCacheInfo(); loadHistory(); pollInbox();
+};
+loadCacheInfo();
+
+$('#history').addEventListener('toggle', e => { if (e.target.open) { loadHistory(); loadCacheInfo(); } });
+$('#hKind').onchange = $('#hClass').onchange = loadHistory;
+$('#hReload').onclick = () => { loadHistory(); loadCacheInfo(); };
 $('#hQ').oninput = debounce(loadHistory, 300);
 
 // ---------- thư mục theo dõi ----------
@@ -1679,9 +1765,29 @@ document.addEventListener('visibilitychange', () => { if (document.hidden) saveA
 
 // ---------- trạng thái model ----------
 const hhmm = iso => iso ? new Date(iso).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' }) : '';
+// ---------- banner "đang dùng model trả phí" ----------
+let provCurrent = '', mdlState = null;
+function renderPaidBanner() {
+  const p = mdlState?.paid;
+  const freeOut = !!mdlState && !mdlState.models.some(m => m.status === 'ready');   // hết lượt mọi model miễn phí
+  const paidLeft = !!p?.configured && p.used_today < p.limit;
+  const paidModel = p?.models?.find(m => m.status === 'ready')?.model || p?.models?.[0]?.model || '';
+  const geminiPaid = paidLeft && (p.first || (p.enabled && freeOut));               // ảnh/bài Gemini đang đi key trả phí
+  const count = p ? ` · hôm nay ${p.used_today}/${p.limit} bài` : '';
+  let msg = '';
+  if (provCurrent === 'alibaba') msg = 'Đang dùng model trả phí: Alibaba Qwen chấm cả video lẫn ảnh, mỗi bài đều tính tiền';
+  else if (provCurrent === 'mix') msg = 'Đang dùng model trả phí: video chấm bằng Alibaba Qwen (tính tiền), ảnh chấm bằng '
+    + (geminiPaid ? `Gemini ${paidModel} trả phí (hết lượt miễn phí)${count}` : 'Gemini miễn phí');
+  else if (geminiPaid && provCurrent === 'gemini-paid') msg = `Đang dùng model trả phí: Gemini ${paidModel} chấm cả video lẫn ảnh, mỗi bài đều tính tiền${count}`;
+  else if (geminiPaid && provCurrent === 'gemini-auto') msg = `Hết lượt miễn phí, đang dùng model trả phí: Gemini ${paidModel}${count}`;
+  const b = $('#paidBanner');
+  b.textContent = msg ? '💰 ' + msg : '';
+  b.hidden = !msg;
+}
 async function loadModels() {
   let s;
   try { s = await api('/api/models'); } catch { return; }
+  mdlState = s; renderPaidBanner();
   const ready = s.models.filter(m => m.status === 'ready').length;
   const btn = $('#mdlBtn');
   const first = s.models.find(m => m.status === 'ready');
@@ -1733,6 +1839,7 @@ async function loadProviders() {
   const sel = $('#provSel');
   sel.innerHTML = s.providers.map(p => `<option value="${p.id}" ${p.available ? '' : 'disabled'} title="${esc(p.reason)}">${esc(p.name)}${p.available ? '' : ' · chưa có key'}</option>`).join('');
   sel.value = s.current;
+  provCurrent = s.current; renderPaidBanner();
   sel.classList.toggle('paid', ['alibaba', 'mix', 'gemini-paid'].includes(s.current));
 }
 $('#provSel').onchange = async e => {
@@ -1747,6 +1854,31 @@ $('#provSel').onchange = async e => {
   loadProviders(); loadModels();
 };
 loadProviders();
+
+// ---------- version + ghi chú phát hành (VERSION, RELEASE_NOTES.md ở gốc repo) ----------
+let relNotes = '';
+// markdown tối giản: # tiêu đề, - gạch đầu dòng, **đậm**, `code`
+function mdLite(md) {
+  const inline = s => esc(s).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').replace(/`(.+?)`/g, '<code>$1</code>');
+  let html = '', list = false;
+  for (const line of md.split('\n')) {
+    const li = line.match(/^\s*-\s+(.*)/);
+    if (!li && list) { html += '</ul>'; list = false; }
+    if (li) { if (!list) { html += '<ul>'; list = true; } html += `<li>${inline(li[1])}</li>`; }
+    else if (/^#\s/.test(line)) html += `<h1>${inline(line.slice(2))}</h1>`;
+    else if (/^#{2,}\s/.test(line)) html += `<h2>${inline(line.replace(/^#+\s/, ''))}</h2>`;
+    else if (line.trim()) html += `<p>${inline(line)}</p>`;
+  }
+  return html + (list ? '</ul>' : '');
+}
+api('/api/version').then(v => { $('#verBtn').textContent = 'v' + v.version; relNotes = v.notes; }).catch(() => {});
+$('#verBtn').onclick = e => {
+  e.preventDefault();
+  $('#rnBody').innerHTML = relNotes ? mdLite(relNotes) : '<p>Chưa có ghi chú phát hành.</p>';
+  $('#relNotes').showModal();
+  $('#relNotes').scrollTop = 0;   // showModal focus nút Đóng ở cuối -> cuộn về đầu để thấy bản mới nhất
+};
+$('#rnClose').onclick = () => $('#relNotes').close();
 
 $('#mdlBtn').onclick = e => { e.stopPropagation(); $('#mdlPop').hidden = !$('#mdlPop').hidden; if (!$('#mdlPop').hidden) loadModels(); };
 document.addEventListener('click', e => { if (!$('#mdlPop').contains(e.target)) $('#mdlPop').hidden = true; });
