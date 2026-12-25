@@ -24,8 +24,9 @@ _pdf_lock = threading.Lock()   # pdfium không an toàn khi nhiều luồng dùn
 
 
 class Correction(BaseModel):
-    type: Literal["box", "match", "arrow"]  # box: khoanh chữ sai; match: bài nối, vẽ đường nối box_2d -> target_2d;
-    # arrow: trắc nghiệm bỏ trống mà các lựa chọn in sát nhau -> mũi tên chỉ vào lựa chọn đúng (box_2d) thay cho khung
+    type: Literal["box", "match", "choice", "arrow"]  # box: khoanh chữ sai; match: bài nối, vẽ đường nối box_2d -> target_2d;
+    # choice: trắc nghiệm chọn sai/chưa chọn -> khung quanh lựa chọn đúng (box_2d), không ghi chữ đáp án;
+    # arrow: trắc nghiệm mà các lựa chọn in sát nhau -> mũi tên chỉ vào lựa chọn đúng (box_2d) thay cho khung
     number: str  # số câu như in trên đề ("Question 3" -> "3", "b)" -> "b"), không có thì "". Bắt buộc (không để default) cho schema Gemini
     box_2d: list[int]  # [ymin, xmin, ymax, xmax] thang 0-1000 (match: câu bên trái)
     target_2d: list[int]  # match: câu đúng cần nối tới, cùng dạng box_2d; box: []
@@ -41,7 +42,7 @@ class GrammarResult(BaseModel):
 
 
 class QwenCorrection(BaseModel):
-    type: Literal["box", "match", "arrow"] = "box"
+    type: Literal["box", "match", "choice", "arrow"] = "box"
     number: str = ""
     bbox_2d: list[float]  # [x1, y1, x2, y2] thang 0-1000 (Qwen3-VL); model cũ có thể trả pixel
     target_bbox_2d: list[float] = []  # match: câu đúng cần nối tới
@@ -304,13 +305,15 @@ def _mock(image: bytes = b"") -> GrammarResult:
                 Correction(number="", type="match", box_2d=[600, 80, 640, 380], target_2d=[700, 600, 740, 920],
                            wrong="It's on the mat.", correct="It's on the chair.", reason="Nối sai câu trả lời"),
             ])
-        # MOCK: ảnh gần như toàn hồng tím -> trắc nghiệm bỏ trống: 2 câu cùng hàng cùng đáp án "B" (không gộp),
-        # 1 câu các lựa chọn sát nhau (mũi tên chỉ vào lựa chọn đúng)
+        # MOCK: ảnh gần như toàn hồng tím -> trắc nghiệm (type choice: chỉ khung quanh lựa chọn đúng, không chữ): 2 câu bỏ trống
+        # cùng hàng cùng đáp án "B" (không gộp), 1 câu chọn sai A -> C, 1 câu các lựa chọn sát nhau (mũi tên chỉ vào lựa chọn đúng)
         if r > 200 and b > 200 and g < 120:
-            blank = lambda x: Correction(number="", type="box", target_2d=[], box_2d=[200, x, 240, x + 60], wrong="", correct="B",
+            blank = lambda x: Correction(number="", type="choice", target_2d=[], box_2d=[200, x, 240, x + 60], wrong="", correct="B",
                                          reason="Chưa chọn đáp án")
             return GrammarResult(task_summary="Bài giả lập trắc nghiệm", message="Con nhớ chọn đáp án cho mọi câu nhé.", corrections=[
                 blank(150), blank(450),
+                Correction(number="4", type="choice", target_2d=[], box_2d=[350, 600, 390, 660], wrong="A", correct="C",
+                           reason="Chọn sai đáp án"),
                 Correction(number="6", type="arrow", target_2d=[], box_2d=[500, 400, 530, 450], wrong="", correct="an",
                            reason="Chưa chọn, các lựa chọn sát nhau"),
             ])

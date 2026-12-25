@@ -1322,7 +1322,8 @@ function renderGrammar(card, d) {
     }
     const items = on.filter(c => !(c.type === 'match' && c.target_2d?.length === 4)).map(c => {
       const [x, y, w, h] = toRect(c.box_2d);
-      const it = { box: [x - pad, y - pad, w + pad * 2, h + pad * 2], text: (c.correct || '').trim() };
+      // trắc nghiệm (choice): khung đã nằm trên lựa chọn đúng -> không ghi chữ đáp án
+      const it = { box: [x - pad, y - pad, w + pad * 2, h + pad * 2], text: c.type === 'choice' ? '' : (c.correct || '').trim(), choice: c.type === 'choice' };
       it.num = String(c.number || '').trim();   // số câu: chỉ ghi trước chữ đáp án khi phải dời chữ ra xa (có mũi tên)
       it.pointer = c.type === 'arrow' && !!it.text;   // trắc nghiệm, lựa chọn sát nhau: không khung, mũi tên từ chữ đáp án chỉ vào lựa chọn đúng
       it.fs = Math.round(Math.min(Math.max(h * 0.95, W / 45), W / 18));
@@ -1417,7 +1418,7 @@ function renderGrammar(card, d) {
       ctx.fillText(it.text, it.tx, it.ty);
     }
     ctx.restore();
-    canvas.dataset.layout = JSON.stringify(items.map(i => ({ box: i.box, rect: i.rect || null, arrow: i.arrow || null, pointer: !!i.pointer, text: i.text })));   // dùng cho test
+    canvas.dataset.layout = JSON.stringify(items.map(i => ({ box: i.box, rect: i.rect || null, arrow: i.arrow || null, pointer: !!i.pointer, choice: !!i.choice, text: i.text })));   // dùng cho test
     canvas.dataset.links = JSON.stringify(links);
     canvas.dataset.nameRect = '';
     if (label) {

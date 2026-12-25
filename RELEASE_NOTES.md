@@ -3,6 +3,14 @@
 Cách đánh số: `MAJOR.MINOR.PATCH`. Thêm tính năng thì tăng số giữa (1.1.0), chỉ sửa lỗi thì tăng số cuối (1.0.1).
 Mỗi lần lên bản: sửa file `VERSION` và thêm mục mới **lên đầu** file này. App hiện số version ở đầu trang, bấm vào để xem file này.
 
+## 1.5.0 (25/12/2026)
+
+- Bài **trắc nghiệm**: khung chữ nhật đỏ giờ khoanh vào **đáp án đúng** in trên đề, kể cả khi học sinh chọn sai (trước đây khoanh vào lựa chọn sai của học sinh). Không ghi thêm chữ đỏ đáp án bên cạnh cho gọn ảnh.
+- Áp dụng cho mọi dạng có lựa chọn in sẵn: A/B/C/D, khoanh hoặc gạch chân từ đúng, chọn từ trong ngoặc.
+- Các lựa chọn in quá sát nhau thì vẫn dùng mũi tên chỉ vào đáp án đúng như trước.
+- Danh sách lỗi bên phải không đổi: "Câu 3: A → C" hoặc "Chưa chọn → C".
+- Bài đã chấm trước đây vẫn hiện như cũ. Prompt mới chưa thử với Gemini thật.
+
 ## 1.4.0 (25/12/2026)
 
 - Mục **Lịch sử chấm** hiện dung lượng cache: số bài, dung lượng (ảnh bài làm + kết quả) và kích thước file dữ liệu.

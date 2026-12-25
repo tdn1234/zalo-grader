@@ -134,15 +134,21 @@ def test_grammar_clean_merge_and_match():
     assert any(c.box_2d == [800, 80, 840, 380] and c.type == "box" for c in r.corrections)
     assert len(r.corrections) == 5
 
-    # trắc nghiệm bỏ trống (wrong rỗng): cùng hàng cùng đáp án vẫn khoanh riêng; type "arrow" giữ nguyên, không gộp
+    # trắc nghiệm bỏ trống (wrong rỗng): cùng hàng cùng đáp án vẫn khoanh riêng; type "choice"/"arrow" giữ nguyên, không gộp
     r = _clean(GrammarResult(task_summary="x", message="m", corrections=[
         C([200, 150, 240, 210], "", "B"), C([200, 300, 240, 360], "", "B"),
         C([500, 400, 530, 450], "", "an", type="arrow"), C([500, 460, 530, 510], "", "an", type="arrow"),
+        C([700, 100, 740, 160], "A", "C", type="choice"), C([700, 200, 740, 260], "A", "C", type="choice"),   # chọn sai, cùng hàng
     ]), (1000, 1000))
-    assert [c.type for c in r.corrections] == ["box", "box", "arrow", "arrow"], [(c.type, c.box_2d) for c in r.corrections]
+    assert [c.type for c in r.corrections] == ["box", "box", "arrow", "arrow", "choice", "choice"], [(c.type, c.box_2d) for c in r.corrections]
     q = from_qwen(QwenGrammarResult(task_summary="", message="", corrections=[
-        QwenCorrection(type="arrow", number="6", bbox_2d=[400, 500, 450, 530], wrong="", correct="an", reason="")]), 1000, 1000)
+        QwenCorrection(type="arrow", number="6", bbox_2d=[400, 500, 450, 530], wrong="", correct="an", reason=""),
+        QwenCorrection(type="choice", bbox_2d=[100, 200, 160, 240], wrong="A", correct="C", reason="")]), 1000, 1000)
     assert q.corrections[0].type == "arrow" and q.corrections[0].box_2d == [500, 400, 530, 450] and q.corrections[0].number == "6"
+    assert q.corrections[1].type == "choice" and q.corrections[1].target_2d == []
+    from app import prompts
+    for p in (prompts.GRAMMAR_SYSTEM, prompts.GRAMMAR_SYSTEM_QWEN):
+        assert '"choice"' in p and "KHÔNG khoanh lựa chọn sai" in p
     # gộp lỗi lặp lại: giữ số câu của lỗi đầu tiên
     r = _clean(GrammarResult(task_summary="", message="", corrections=[
         C([100, 100, 140, 190], "Rgu", "Rug", number="4"), C([100, 220, 140, 310], "Rgu", "Rug", number="4")]), (1000, 1000))

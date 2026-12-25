@@ -283,7 +283,7 @@ check('mũi tên không cắt ngang khung lỗi khác', crowd.arrowCross === 0, 
 check('tên học sinh không đè khung lỗi, chữ đáp án', crowd.nameOn === 0, JSON.stringify(crowd));
 await page.screenshot({ path: path.join(process.env.SHOT_DIR || tmp, 'crowded.png') });
 
-// ---- trắc nghiệm bỏ trống: khoanh lựa chọn đúng; 2 câu cùng hàng cùng đáp án không gộp; lựa chọn sát nhau -> mũi tên ----
+// ---- trắc nghiệm: khoanh lựa chọn đúng, không ghi chữ; 2 câu bỏ trống cùng hàng không gộp; chọn sai; lựa chọn sát nhau -> mũi tên ----
 {
   const mcImg = Buffer.from(await page.evaluate(() => {
     const c = document.createElement('canvas'); c.width = 1200; c.height = 900;
@@ -296,7 +296,9 @@ await page.screenshot({ path: path.join(process.env.SHOT_DIR || tmp, 'crowded.pn
   await page.waitForFunction(() => document.querySelector('#cards canvas')?.dataset.layout, null, { timeout: 15000 });
   const L = await page.$eval('#cards canvas', c => JSON.parse(c.dataset.layout));
   const ptr = L.filter(i => i.pointer);
-  check('trắc nghiệm bỏ trống: 2 câu cùng hàng cùng đáp án vẫn 2 khung riêng', L.filter(i => !i.pointer).length === 2, JSON.stringify(L));
+  const ch = L.filter(i => i.choice);
+  check('trắc nghiệm (bỏ trống + chọn sai): 3 khung riêng quanh lựa chọn đúng, không ghi chữ đáp án',
+    ch.length === 3 && ch.every(i => !i.pointer && !i.text && !i.rect && !i.arrow) && L.filter(i => !i.pointer).length === 3, JSON.stringify(L));
   check('lựa chọn sát nhau: không khung, mũi tên từ chữ đáp án chỉ vào lựa chọn đúng (đủ dài)', ptr.length === 1 && !!ptr[0].arrow
     && Math.hypot(ptr[0].arrow[0][0] - ptr[0].arrow[1][0], ptr[0].arrow[0][1] - ptr[0].arrow[1][1]) >= ptr[0].rect[3] && ptr[0].text === '6. an', JSON.stringify(ptr));
   const sel = await page.$$eval('#cards .corr .muted', m => m.map(x => x.textContent).filter(t => t === 'Chưa chọn').length);
