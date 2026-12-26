@@ -14,7 +14,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import db, gemini, grammar, qwen, service, stats, watcher
+from . import db, drive_sync, gemini, grammar, qwen, service, stats, watcher
 
 logging.basicConfig(level=logging.INFO)
 log = logging.getLogger("app")
@@ -39,10 +39,12 @@ async def _purge_loop():
 @asynccontextmanager
 async def lifespan(_app):
     db.inbox_reset_grading()  # bài đang chấm dở lúc app bị tắt -> quay lại hàng chờ
-    task = asyncio.create_task(_purge_loop())
+    tasks = [asyncio.create_task(_purge_loop()), asyncio.create_task(drive_sync.run_loop())]
     yield
-    task.cancel()
+    for t in tasks:
+        t.cancel()
     watcher.stop()
+    await drive_sync.flush()
 
 
 app = FastAPI(title="Chấm bài tiếng Anh", lifespan=lifespan)
@@ -151,6 +153,34 @@ def models(provider: str = ""):
     return s
 
 
+# ---------- đồng bộ Google Drive ----------
+@app.get("/api/sync")
+def sync_status():
+    return drive_sync.status()
+
+
+@app.post("/api/sync")
+def sync_now():
+    """Đồng bộ ngay cả hai chiều. Lỗi nằm trong trường error của trạng thái trả về."""
+    if not drive_sync.configured():
+        raise HTTPException(400, "Chưa kết nối Google Drive trên máy này (xem README, mục Đồng bộ Google Drive).")
+    try:
+        drive_sync.sync()
+    except drive_sync.DriveError:
+        pass
+    return drive_sync.status()
+
+
+@app.post("/api/sync/pull")
+def sync_pull():
+    """Lấy bản mới nhất từ Drive: gọi trước mỗi lượt chấm, khi mở ô sửa đáp án, khi mở trang thống kê."""
+    try:
+        drive_sync.ensure_fresh(max_age=5)
+        return {"ok": True, "error": "", **{k: v for k, v in drive_sync.status().items() if k != "error"}}
+    except drive_sync.DriveError as e:
+        return {**drive_sync.status(), "ok": False, "error": str(e)}
+
+
 # ---------- thống kê + bảng giá ----------
 class PriceIn(BaseModel):
     provider: str | None = None
@@ -229,6 +259,10 @@ class AppendAnswerIn(BaseModel):
 @app.post("/api/classes/{class_name}/grammar-answer")
 def append_grammar_answer(class_name: str, body: AppendAnswerIn):
     """Thêm đáp án một bài vào cuối đáp án ngữ pháp của lớp."""
+    try:   # thêm vào bản mới nhất, không phải bản cũ trong máy
+        drive_sync.ensure_fresh(max_age=5)
+    except drive_sync.DriveError as e:
+        log.warning("Thêm đáp án khi chưa lấy được bản mới nhất từ Drive: %s", e)
     cls = _bad_request(db.append_grammar_answer, class_name, body.text)
     if not cls:
         raise HTTPException(404, "Không tìm thấy lớp.")

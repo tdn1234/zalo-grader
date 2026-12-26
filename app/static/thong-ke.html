@@ -64,6 +64,8 @@
   #tip { position:fixed; pointer-events:none; background:#1d2939; color:#fff; font-size:12px; padding:6px 9px; border-radius:6px; opacity:0; transition:opacity .1s; z-index:20; max-width:280px; }
   .toast { position:fixed; bottom:20px; left:50%; transform:translateX(-50%); background:#1d2939; color:#fff; padding:8px 16px; border-radius:8px; opacity:0; transition:.2s; pointer-events:none; }
   .toast.show { opacity:1; }
+  #sync { margin-left:auto; display:flex; align-items:center; gap:8px; font-size:13px; color:var(--text-secondary); }
+  #sync .err { color:#b42318; font-weight:600; }
   .note-box { background:#fffaeb; border:1px solid #fedf89; border-radius:8px; padding:8px 12px; font-size:13px; margin-top:8px; }
 </style>
 </head>
@@ -71,6 +73,7 @@
 <header>
   <h1>Thống kê</h1>
   <a href="/">← Về trang chấm bài</a>
+  <div id="sync"><span id="syncInfo"></span><button id="syncNow" hidden>↻ Đồng bộ ngay</button></div>
 </header>
 <main>
   <div class="filters">
@@ -286,6 +289,23 @@ async function loadPrices() {
 
 $('#days').onchange = $('#kind').onchange = load;
 load(); loadPrices();
+
+// ---------- đồng bộ Google Drive: gộp số liệu các máy ----------
+let syncRev = null, syncAt = 0, syncSt = '';
+function showSync(s) {
+  syncAt = Date.now(); syncSt = s.state;
+  const t = s.last_ok ? new Date(s.last_ok).toLocaleString('vi-VN', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : 'chưa lần nào';
+  const err = s.error ? `<span class="err">⚠ ${esc(s.error)}</span> ` : '';
+  $('#syncNow').hidden = s.state === 'off';
+  $('#syncInfo').innerHTML = s.state === 'off' ? 'Chỉ có số liệu của máy này (chưa kết nối Google Drive, xem README)'
+    : `${err}${{ pending: '<b>Còn số liệu chưa đẩy lên.</b> ', syncing: 'Đang đồng bộ… ' }[s.state] || ''}Đồng bộ lần cuối: ${t}`;
+  if (syncRev !== null && s.stats_rev !== syncRev) { load(); loadPrices(); }   // vừa có số liệu của máy khác
+  syncRev = s.stats_rev;
+}
+const syncCall = async (url, opts) => { try { showSync(await api(url, opts)); } catch (e) { toast(e.message); } };
+$('#syncNow').onclick = async () => { $('#syncNow').disabled = true; $('#syncInfo').textContent = 'Đang đồng bộ…'; await syncCall('/api/sync', { method: 'POST' }); $('#syncNow').disabled = false; };
+syncCall('/api/sync').then(() => { if (syncSt !== 'off') syncCall('/api/sync/pull', { method: 'POST' }); });
+setInterval(() => { if (!document.hidden && Date.now() - syncAt > (['pending', 'syncing'].includes(syncSt) ? 2500 : 30000)) syncCall('/api/sync'); }, 1500);
 </script>
 </body>
 </html>

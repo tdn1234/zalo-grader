@@ -3,6 +3,14 @@
 Cách đánh số: `MAJOR.MINOR.PATCH`. Thêm tính năng thì tăng số giữa (1.1.0), chỉ sửa lỗi thì tăng số cuối (1.0.1).
 Mỗi lần lên bản: sửa file `VERSION` và thêm mục mới **lên đầu** file này. App hiện số version ở đầu trang, bấm vào để xem file này.
 
+## 1.10.0 (26/12/2026)
+
+- **Dùng chung nhiều máy qua Google Drive**: thống kê (kèm bảng giá, tỷ giá) và đáp án của các lớp tự đồng bộ. Trang Thống kê cộng số liệu của mọi máy. Ảnh bài làm, nhận xét và lịch sử chấm không đưa lên Drive.
+- Đẩy lên 10 giây sau khi sửa hoặc chấm xong. Tải về mỗi 5 phút, và luôn kiểm tra đáp án mới nhất trước khi chấm hoặc khi mở "Sửa đáp án". Không kết nối được thì app hỏi trước khi chấm bằng bản trong máy.
+- Đáp án sửa ở hai máy: bản sửa sau cùng được dùng, bản bị thay được chép vào `data/dap-an-cu/` (giữ 90 ngày).
+- Cạnh nút "Sửa đáp án" có trạng thái đồng bộ, bấm vào để đồng bộ ngay. Thấy **✓ Đã đồng bộ** rồi hãy đổi máy.
+- Cần đăng nhập Google một lần trên mỗi máy, xem README mục "Đồng bộ Google Drive". Chưa đăng nhập thì app chạy như trước.
+
 ## 1.9.0 (26/12/2026)
 
 - **Ảnh bị xoay ngang hoặc ngược**: app tự nhận ra và xoay thẳng trước khi chấm, để khung đỏ nằm đúng chữ sai. Trước đây ảnh ngang thường bị khoanh lệch và bỏ sót lỗi.

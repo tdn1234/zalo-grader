@@ -51,7 +51,7 @@ Ngôn ngữ giao tiếp với người dùng: **tiếng Việt**.
    - Mỗi lần đọc so mtime/kích thước: file đổi (git pull) thì nạp lại, **thay thế toàn bộ**. File JSON hỏng (xung đột git): `ClassesFileError` (400), không ghi đè. Ghi: file tạm + `os.replace`; chạy bằng root thì `chown` theo chủ thư mục. Frontend nạp lại danh sách lớp khi quay lại tab.
    - Học sinh lưu bằng **nickname: chỉ từ đầu tiên** mỗi dòng (`classes_store.normalize_students`: bỏ số thứ tự/gạch đầu dòng, dấu câu hai đầu); trùng nickname trong lớp -> báo lỗi (dòng giống hệt nhau thì bỏ bớt).
    - Bảng `classes` cũ trong DB: `db._migrate_classes()` xuất ra JSON (nếu chưa có file), lưu bản sao đầy đủ `data/classes-backup-*.json`, chép đáp án sang `class_answers`, rồi DROP. Chưa có file và không có bảng cũ: tạo JSON với k1.1, k2.1, k2.2, k3.1, k3.2, k4.1, k4.2, k5, k6.1, k6.2, k7.
-   - **Đáp án ở DB** (bảng `class_answers`, khoá = tên lớp, COLLATE NOCASE), không chia sẻ: mỗi lớp một ô `speaking_answer`, một ô `grammar_answer` (có thể gồm nhiều bài, mỗi bài bắt đầu bằng `###`). Đổi tên lớp thì đáp án đi theo, xoá lớp thì xoá đáp án. `db.list_classes()` trả về lớp đã gộp đáp án (`id` = tên).
+   - **Đáp án ở DB** (bảng `class_answers`, khoá = tên lớp, COLLATE NOCASE), dùng chung giữa các máy qua Google Drive (mục 6): mỗi lớp một ô `speaking_answer`, một ô `grammar_answer` (có thể gồm nhiều bài, mỗi bài bắt đầu bằng `###`). Đổi tên lớp thì đáp án đi theo, xoá lớp thì để trống đáp án (giữ dòng, nếu không lần đồng bộ sau sẽ lấy lại từ Drive). `db.list_classes()` trả về lớp đã gộp đáp án (`id` = tên).
    - Đáp án có thể chỉ có một phần: câu nào có thì chấm theo đáp án, câu nào không có thì Gemini tự giải (`SPEAKING_ANSWER`, `GRAMMAR_ANSWER` trong prompts.py).
    - Card **kéo thả** (`card._source==='upload'`): **lớp và tên chỉ đổi ở thanh trên** (người dùng quyết định 24/12/2026, thay quyết định 16/12 cho sửa tên riêng từng card). Trên card: `select.card-cls` disabled, `input.student` readonly, không gợi ý tên. `#stuInp` -> `syncStudent` ghi tên cho mọi card kéo thả (kể cả đã chấm); `#clsSel` -> `syncClass` đổi lớp mọi card, card đã chấm thì `confirm` chấm lại. Thiếu tên thì `ensureStudent` đưa con trỏ về `#stuInp`. Card thư mục/lịch sử giữ lớp, tên riêng. Lớp chọn gần nhất lưu localStorage `lastClass`.
    - Kéo thả **không chấm ngay**: card ở trạng thái `waiting` ("Chờ chấm"), nút "▶ Bắt đầu chấm (N bài)" (`#startBtn`) mới đẩy vào hàng đợi (kể cả bài có cache). `card._state`: waiting/queued/grading/retrying/done/error. Nút "Chấm lại" vẫn chấm ngay.
@@ -79,6 +79,13 @@ Ngôn ngữ giao tiếp với người dùng: **tiếng Việt**.
    - File cũ hơn `WATCH_MAX_AGE_DAYS` (3) ngày: trạng thái `old`, chờ giáo viên chọn Chấm/Bỏ qua.
    - Bảng `inbox` (pending, grading, graded, error, old, skipped, done). Endpoint retry/skip chỉ đổi trạng thái, vòng quét tự nhặt bài ở lần kế tiếp (endpoint sync chạy trong threadpool, không được `create_task`). Start/stop là `async def` để tạo/huỷ task vòng quét.
    - Frontend chỉ hỏi `/api/inbox` mỗi 5s khi đang quét hoặc còn bài đang chấm (kể cả khi tab bị ẩn, để tiêu đề trang cập nhật); card có nút "✓ Xong"; video nghe lại qua `/api/inbox/{id}/file`.
+6. **Đồng bộ Google Drive** (`app/drive_sync.py`, từ 1.10.0, người dùng chọn 26/12/2026: không dùng git cho thống kê vì dễ quên; dùng luân phiên từng máy nên một file chung là đủ). Thư mục `DRIVE_REMOTE` (`gdrive:zalo-grader`) có `thong-ke.json` (grading_stats, số lần gọi model, bảng giá đã sửa, tỷ giá) và `dap-an.json`. **Không** đưa lên: kết quả chấm, ảnh, nhận xét, lịch sử, tên file, API key.
+   - rclone cài trong image, `rclone/rclone.conf` (gitignore) có token; đăng nhập bằng `python -m app.drive_login` (Client ID riêng của người dùng, scope `drive.file`, chuyển tiếp cổng 53683 -> 53682 trong container). Chưa có token, `DRIVE_REMOTE=off` hoặc MOCK -> tắt (`state: off`). `DRIVE_REMOTE` là đường dẫn trên máy thì dùng thư mục đó (test, chạy cả khi MOCK).
+   - **Luôn gộp trước khi đẩy**: `db.merge_*` rồi so md5 của `db.export_*` với file trên Drive, khác mới đẩy (export phải có thứ tự cố định). Đáp án: từng lớp, từng ô, `speaking_at`/`grammar_at` lớn hơn thắng; `_stamp(prev)` luôn sau bản đang sửa dù đồng hồ chậm; bản bị thay chép vào `data/dap-an-cu/` 90 ngày. Thống kê: khoá `uid`, `updated_at` lớn hơn thắng; dữ liệu cũ có uid tính từ nội dung (chép `data/` sang máy khác không bị tính hai lần). `remote_usage` = số lần gọi model của máy khác, không tính vào giới hạn trả phí/ngày. Sửa bảng có đồng bộ thì phải cập nhật dấu thời gian và gọi `db._changed()` sau commit.
+   - Lịch (người dùng chọn): đẩy 10 giây sau thay đổi cuối (chậm nhất 60 giây), tải về mỗi 5 phút + trước mỗi lượt chấm (`readyToGrade` -> `POST /api/sync/pull`; watcher gọi `ensure_fresh`), khi mở "Sửa đáp án", khi mở trang thống kê; lỗi thử lại sau 60 giây. **Luôn chấm bằng đáp án mới nhất**: không lấy được thì hỏi (`confirm`), thư mục theo dõi thì chờ 1 phút, không tính là một lần thử.
+   - File trên Drive hỏng hoặc `version` mới hơn: giữ dữ liệu trong máy, báo lỗi, không đẩy đè. Đồng hồ lệch Google > 2 phút thì cảnh báo.
+   - Frontend: `#syncChip` (bấm = đồng bộ ngay), `#sync` trên trang thống kê; `answers_rev`/`stats_rev` đổi thì nạp lại. `saveAnswers` chỉ gửi ô đã sửa (`ansFill`) để không đè ô kia bằng bản cũ.
+   - 26/12/2026: đã chạy thật trên một máy (đăng nhập, đẩy lên, file trên Drive khớp DB). **Chưa thử tải về từ máy thứ hai** qua Drive thật (mới thử bằng thư mục giả làm Drive).
 
 ## Kiến trúc
 
@@ -92,6 +99,7 @@ app/service.py     grade(): chọn AI (gemini/alibaba), cache theo AI, 2 làn gi
 app/qwen.py        Alibaba Qwen qua openai SDK (stream), xoay vòng model Qwen, parse JSON
 app/stats.py       compute(): so sánh model; by_class() theo lớp/học sinh, by_month() theo tháng
 app/static/thong-ke.html  trang thống kê: theo lớp, học sinh, tháng; so sánh AI; tỷ giá + bảng giá sửa được
+app/drive_sync.py  đồng bộ thống kê + đáp án lớp qua Google Drive (rclone); drive_login.py: đăng nhập một lần mỗi máy
 app/watcher.py     thư mục theo dõi: start()/stop(), scan_once(), process(), run_loop() (tự dừng khi rảnh)
 app/gemini.py      generate_json(): structured output (pydantic schema), xoay vòng GEMINI_MODELS khi 429/5xx/model lỗi, MOCK_GEMINI; GeminiError.code/.retryable/.retry_at; models_status()
 app/speaking.py    extract_audio() + grade() + SpeakingResult
@@ -104,7 +112,7 @@ tests/smoke_test.py    kiểm tra endpoint, cache, lịch sử, dọn dữ liệ
 tests/ui_drop_test.mjs kéo thả THẬT qua Chrome (CDP Input.dispatchDragEvent) vào nhiều vị trí; nút Bắt đầu chấm; đồng bộ lớp/tên; vị trí tên trên ảnh; copy tất cả / đã chọn; banner trả phí. Cần server MOCK (DB sạch: chạy lại trên DB cũ thì trúng cache, test hỏng) + playwright-core
 ```
 
-Stack: Python 3.12, FastAPI, google-genai SDK, Pillow (+pillow-heif), pypdfium2, ffmpeg, Tesseract, Docker.
+Stack: Python 3.12, FastAPI, google-genai SDK, Pillow (+pillow-heif), pypdfium2, ffmpeg, Tesseract, rclone, Docker.
 Gemini: **gói miễn phí** của AI Studio, **xoay vòng nhiều model** qua `GEMINI_MODELS` (danh sách, thử lần lượt). Mặc định: 3.8-flash, 3.7-flash, 3.6-flash, 3.5-flash. **Không dùng bản lite** (chấm ảnh ngữ pháp kém) và 2.5-flash (Google báo 404 "no longer available to new users"), bỏ 13/12/2026. `GEMINI_MODEL` cũ chỉ được đưa lên đầu nếu khác `gemini-flash-latest` (alias này chung hạn mức với một model trong danh sách).
 - 429 theo ngày (quotaId chứa `PerDay`) -> bỏ qua model đến nửa đêm giờ Thái Bình Dương (`next_reset()`); 429 theo phút -> bỏ qua theo `retryDelay` (mặc định 60s); 404/403/400 "model not found/not supported" -> bỏ qua đến khi khởi động lại; 5xx -> thử lại 1 lần sau 3s rồi bỏ qua 30s; 400 khác (dữ liệu, API key) -> báo lỗi luôn, không đổi model. Trạng thái model lưu trong bộ nhớ; số lần gọi theo ngày lưu bảng `model_usage`.
 - **Dropdown "AI"** (`service.CHOICES`, `/api/providers` trả `current` = id lựa chọn, `PUT /api/settings/provider`), lưu **trong bộ nhớ**, áp dụng cho cả upload lẫn watcher: `mix` "Video: Alibaba Qwen · Ảnh: Gemini" (**mặc định** khi có `DASHSCOPE_API_KEY`, không có thì mờ), `gemini-auto` "Gemini (miễn phí → trả phí khi hết lượt)" (mặc định khi chỉ có key Gemini trả phí, không có key nào thì mặc định `gemini`), `gemini-paid` "Gemini (chỉ trả phí, nhanh)" (cả video lẫn ảnh; `gemini.paid_first`: gọi key trả phí trước, làn trả phí; key lỗi hoặc đủ giới hạn ngày thì tự dùng key miễn phí, card ghi "miễn phí"; người dùng quyết định 18/12/2026), `gemini` "chỉ miễn phí", `alibaba` (**ẩn** trừ khi `ENABLE_ALIBABA=1`). Các lựa chọn Gemini dùng chung provider `gemini` (cache, lịch sử); `service.get_provider(kind)` trả provider theo loại bài.
@@ -134,7 +142,7 @@ python -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
 MOCK_GEMINI=1 uvicorn app.main:app --reload    # chế độ giả lập, không cần key
 
-# Smoke test (MOCK, cần ffmpeg + tesseract-ocr): pip install -r requirements-dev.txt
+# Smoke test (MOCK, cần ffmpeg + tesseract-ocr + rclone): pip install -r requirements-dev.txt
 python tests/smoke_test.py
 # Máy không có ffmpeg/python deps: chạy trong image Docker
 docker build -t zalo-grader-test . && docker run --rm -v "$PWD":/repo -w /repo zalo-grader-test \

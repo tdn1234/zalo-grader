@@ -1321,6 +1321,164 @@ def test_classes_json_file():
     db.classes_store.write_all([{"name": n} for n in db.DEFAULT_CLASSES])
 
 
+def test_drive_sync():
+    """Hai máy (hai DB) dùng chung một thư mục thay cho Google Drive. Cần rclone trong PATH."""
+    import json
+    import sqlite3
+
+    from app import db, drive_sync as ds
+
+    real = db.DATA_DIR, db.DB_PATH, ds.REMOTE
+    drive = Path(tempfile.mkdtemp(prefix="grader-drive-")) / "zalo-grader"   # chưa tồn tại, như lần đầu dùng Drive
+    dirs = {m: Path(tempfile.mkdtemp(prefix=f"grader-{m}-")) for m in "AB"}
+    states = {}
+
+    def use(m):
+        db.DATA_DIR, db.DB_PATH = dirs[m], dirs[m] / "grader.db"
+        if m not in states:
+            db.init()
+            ds.reset()
+            states[m] = ds._st
+        ds._st = states[m]
+
+    def total():
+        return client.get("/api/stats").json()["total"]
+
+    def grade(name, content, force="0"):
+        r = client.post("/api/grammar", files={"file": (name, content, "image/jpeg")},
+                        data={"class_id": "k1.1", "student": "Bin", "force": force})
+        assert r.status_code == 200, r.text
+        return r.json()
+
+    def ans(cls="k1.1"):
+        c = db.get_class_by_name(cls)
+        return c["speaking_answer"], c["grammar_answer"]
+
+    assert client.get("/api/sync").json()["state"] == "off"            # MOCK: không bao giờ đụng Drive thật
+    assert client.post("/api/sync").status_code == 400
+    assert client.post("/api/sync/pull").json()["ok"] is True
+    try:
+        ds.REMOTE = str(drive)
+        use("A")
+        assert client.get("/api/sync").json()["state"] == "pending"
+        client.put("/api/classes/k1.1", json={"speaking_answer": "This is my pen.", "grammar_answer": "1. A"})
+        img = _img("white")
+        r = grade("a.jpg", img)
+        db.model_usage_add("2026-12-26", "gemini-x", ok=True)
+        client.put("/api/settings/usd-vnd", json={"usd_vnd": 27000})
+        client.put("/api/prices/gemini-3.6-flash", json={"input_per_m": 9, "output_per_m": 9})
+        s = client.post("/api/sync").json()
+        assert s["state"] == "ok" and s["last_ok"], s
+        text = (drive / ds.STATS).read_text(encoding="utf-8") + (drive / ds.ANSWERS).read_text(encoding="utf-8")
+        assert r["message"] not in text and "a.jpg" not in text        # không đưa nhận xét, tên file lên Drive
+
+        use("B")                                                       # máy mới: nhận đủ, giá điền sẵn không đè giá đã sửa
+        assert client.post("/api/sync/pull").json()["ok"] and ans() == ("This is my pen.", "1. A")
+        assert total()["calls"] == 1 and client.get("/api/stats").json()["usd_vnd"] == 27000
+        assert {p["model"]: p for p in db.list_prices()}["gemini-3.6-flash"]["input_per_m"] == 9
+        assert db.model_usage_since("2026-12-26", "2026-12-27")["gemini-x"]["ok"] == 1
+        assert db.model_usage_get("2026-12-26") == {}                  # giới hạn trả phí chỉ tính máy này
+        grade("a.jpg", img, "1")                                       # cùng bài chấm lại ở máy B: 1 bài, 2 lượt
+        grade("b.jpg", _img("black"))
+        assert (total()["count"], total()["calls"]) == (2, 3)
+        client.put("/api/classes/k1.1", json={"grammar_answer": "1. B"})
+        client.put("/api/classes/k2.1", json={"grammar_answer": "k2 cua B"})
+        assert client.post("/api/sync").json()["state"] == "ok"
+
+        use("A")                                                       # A sửa ô video khi chưa tải bản của B: giữ cả hai bản sửa
+        client.put("/api/classes/k1.1", json={"speaking_answer": "I have a ruler.", "grammar_answer": "1. A"})
+        client.put(f"/api/results/{r['id']}", json={"student": "Na"})
+        rev = client.get("/api/sync").json()["answers_rev"]
+        s = client.post("/api/sync").json()
+        assert s["state"] == "ok" and s["answers_rev"] > rev
+        assert ans() == ("I have a ruler.", "1. B") and ans("k2.1")[1] == "k2 cua B"
+        assert [p.read_text() for p in (dirs["A"] / "dap-an-cu").glob("*k1.1_ngu-phap.txt")] == ["1. A"]
+        assert total()["calls"] == 3
+        before = {f.name: f.stat().st_mtime_ns for f in drive.iterdir()}
+        client.post("/api/sync")                                       # không có gì mới: không đẩy lại
+        assert before == {f.name: f.stat().st_mtime_ns for f in drive.iterdir()}
+
+        use("B")
+        assert client.post("/api/sync").json()["state"] == "ok" and ans() == ("I have a ruler.", "1. B")
+        assert "Na" in [x["student"] for c in client.get("/api/stats").json()["classes"] for x in c["students"]]
+        assert before == {f.name: f.stat().st_mtime_ns for f in drive.iterdir()}   # hai máy giống nhau: không đẩy qua lại
+
+        use("A")                                                       # thêm đáp án vào cuối: thêm vào bản mới nhất trên Drive
+        client.put("/api/classes/k1.1", json={"grammar_answer": "1. C"})
+        client.post("/api/sync")
+        use("B")
+        states["B"].checked = 0.0
+        assert client.post("/api/classes/k1.1/grammar-answer", json={"text": "### Bai 2"}).json()["grammar_answer"] == "1. C\n\n### Bai 2"
+
+        assert db._stamp("2099-01-01T00:00:00Z") > "2099-01-01T00:00:00.000000Z"   # đồng hồ chậm: bản sửa vẫn mới hơn bản đang có
+
+        client.delete("/api/classes/k2.1")                             # xoá lớp: đáp án không tự quay lại từ Drive
+        client.post("/api/sync")
+        client.post("/api/classes", json={"name": "k2.1"})
+        states["B"].seen.clear()
+        client.post("/api/sync")
+        assert ans("k2.1") == ("", "")
+
+        # thư mục data/ chép sang máy khác từ bản cũ: cùng lượt chấm ra cùng mã, không tính hai lần
+        with db._conn() as con:
+            con.execute("DROP INDEX idx_stats_uid")
+            con.execute("UPDATE grading_stats SET uid = NULL")
+        copy = Path(tempfile.mkdtemp()) / "c.db"
+        db.vacuum()
+        copy.write_bytes(db.DB_PATH.read_bytes())
+        db.init()
+        mine = {x["uid"] for x in db.stats_rows("")}
+        db.DB_PATH = copy
+        db.init()
+        assert mine == {x["uid"] for x in db.stats_rows("")} and None not in mine
+        assert sqlite3.connect(copy).execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+
+        use("A")                                                       # file trên Drive hỏng: giữ dữ liệu trong máy, không ghi đè
+        for bad in (b'{"version":1,"classes":[{"name', b'{"version":99,"classes":[]}', b'[]', b'{"version":1,"classes":[{"name":"k1.1"}]}'):
+            (drive / ds.ANSWERS).write_bytes(bad)
+            old = ans()
+            s = client.post("/api/sync").json()
+            assert s["state"] == "error" and ds.ANSWERS in s["error"], s
+            assert ans() == old and (drive / ds.ANSWERS).read_bytes() == bad
+        r = client.post("/api/sync/pull").json()
+        assert r["ok"] is False and r["error"]
+        # thư mục theo dõi: chưa lấy được đáp án mới nhất thì chờ, không chấm, không tính là một lần thử
+        from app import watcher
+        import asyncio
+        states["A"].checked = 0.0
+        item = db.inbox_add(path="k1.1/x.jpg", kind="grammar", class_name="k1.1", student="", size=1, mtime=1, status="pending")
+        asyncio.run(watcher.process(item))
+        it = db.inbox_get(item)
+        assert it["status"] == "pending" and it["attempts"] == 0 and it["next_try_at"] and "đáp án mới nhất" in it["error"]
+        good = json.dumps({"version": 1, "classes": []}).encode()
+        (drive / ds.ANSWERS).write_bytes(good)
+        assert client.post("/api/sync").json()["state"] == "ok" and json.loads((drive / ds.ANSWERS).read_text())["classes"]
+    finally:
+        db.DATA_DIR, db.DB_PATH, ds.REMOTE = real
+        ds.reset()
+        db.classes_store.write_all([{"name": n} for n in db.DEFAULT_CLASSES])
+
+
+def test_drive_sync_schedule():
+    """Đẩy 10 giây sau thay đổi cuối, sửa liên tục thì chậm nhất 60 giây; tải về mỗi 5 phút; lỗi thử lại sau 60 giây."""
+    from app import drive_sync as ds
+
+    try:
+        ds.reset()
+        st = ds._st
+        assert ds.due(1000)                                    # vừa mở app
+        st.synced_once, st.checked = True, 1000.0
+        assert not ds.due(1299) and ds.due(1300)
+        st.changes, st.first_change, st.last_change = 1, 1000.0, 1000.0
+        assert not ds.due(1009) and ds.due(1010)
+        st.last_change = 1055.0
+        assert not ds.due(1059) and ds.due(1060)
+        st.error, st.retry_at = "lỗi", 1120.0
+        assert not ds.due(1119) and ds.due(1120)
+    finally:
+        ds.reset()
+
+
 if __name__ == "__main__":
     tests = [v for k, v in list(globals().items()) if k.startswith("test_")]
     for t in tests:

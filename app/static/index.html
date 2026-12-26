@@ -155,6 +155,10 @@
   #ansToggle:hover { background:#ccfbef; }
   #ansToggle.has-ans { background:#fef3f2; border-color:#d92d20; color:#b42318; }   /* lớp đang chọn đã có đáp án */
   #ansToggle.has-ans:hover { background:#fee4e2; }
+  .sync-chip { font-size:13px; padding:3px 10px; border-radius:99px; font-weight:600; background:#ecfdf3; border-color:#75e0a7; color:#067647; }
+  .sync-chip.pending, .sync-chip.syncing { background:#fffaeb; border-color:#fedf89; color:#b54708; }
+  .sync-chip.error { background:#fef3f2; border-color:#d92d20; color:#b42318; }
+  .sync-chip[hidden] { display:none; }
   #clsMgrToggle { background:#eef4ff; border-color:#6172f3; color:#3538cd; font-weight:600; }
   #clsMgrToggle:hover { background:#e0eaff; }
   button.copy-all { background:#eff8ff; border-color:#1570ef; color:#175cd3; font-weight:600; }
@@ -225,6 +229,7 @@
     <button id="ansToggle">✎ Sửa đáp án</button>
     <button id="clsMgrToggle">👥 Lớp &amp; học sinh <span class="cls-sum" id="clsSumBar" title="Tổng số lớp và học sinh (học sinh học 2 lớp được đếm ở cả hai lớp)"></span></button>
     <span class="muted" id="ansInfo"></span>
+    <button id="syncChip" class="sync-chip" hidden></button>
   </div>
   <div class="panel" id="ansPanel" hidden>
     <div class="ans-grid">
@@ -323,6 +328,7 @@ let running = 0, total = 0, done = 0;
 let sessionTokens = { input: 0, output: 0, thinking: 0, total: 0 };
 let classes = [];
 let ansDirty = false, ansCls = null, ansBase = { cls: null, s: '', g: '' }, ansTimer, ansChain = Promise.resolve();
+let ansFill = { s: '', g: '' };   // chữ app đã điền vào 2 ô đáp án: ô nào khác đi là ô giáo viên đã sửa
 const LS = {
   get(k, d) { try { return localStorage.getItem(k) ?? d; } catch { return d; } },
   set(k, v) { try { localStorage.setItem(k, v); } catch {} },
@@ -448,6 +454,7 @@ function fillAnswerPanel() {
   if (!(ansDirty && id === ansCls)) {
     $('#ansSpeaking').value = c ? c.speaking_answer : '';
     $('#ansGrammar').value = c ? c.grammar_answer : '';
+    ansFill = ansVals();   // đọc lại từ ô nhập: textarea đổi \r\n thành \n
     ansDirty = false;
   }
   if (id !== ansCls) { ansCls = id; resetAnsBase(); }
@@ -539,7 +546,7 @@ function updateRevertBtn() {
   $('#ansRevert').disabled = !ansCls || ansBase.cls !== ansCls || (v.s === ansBase.s && v.g === ansBase.g);
 }
 
-// Lưu đáp án của lớp ansCls. Chỉ gửi khi nội dung khác bản đã lưu (tránh request thừa).
+// Lưu đáp án của lớp ansCls. Chỉ gửi ô đã sửa: ô kia có thể vừa có bản mới hơn từ máy khác (Drive).
 // Đọc giá trị ngay lúc gọi (trước khi đổi lớp ghi đè ô nhập), các lần lưu chạy nối tiếp nhau.
 function saveAnswers({ keepalive = false } = {}) {
   clearTimeout(ansTimer);
@@ -547,19 +554,28 @@ function saveAnswers({ keepalive = false } = {}) {
   if (!c || !ansDirty) return ansChain;
   const { s, g } = ansVals();
   ansDirty = false;
-  if (s === c.speaking_answer && g === c.grammar_answer) { fillAnswerPanel(); return ansChain; }
+  const prev = ansFill, body = {};
+  if (s !== prev.s) body.speaking_answer = s;
+  if (g !== prev.g) body.grammar_answer = g;
+  if (!Object.keys(body).length) { fillAnswerPanel(); return ansChain; }
+  ansFill = { s, g };
   ansStatus('Đang lưu…');
   ansChain = ansChain.then(async () => {
-    if (s === c.speaking_answer && g === c.grammar_answer) return;
     try {
-      const upd = await api(classUrl(c), { ...sendJson('PUT', { speaking_answer: s, grammar_answer: g }), keepalive });
+      const upd = await api(classUrl(c), { ...sendJson('PUT', body), keepalive });
       Object.assign(c, upd);
       const cur = curClass(); if (cur && cur !== c && String(cur.id) === String(c.id)) Object.assign(cur, upd);
+      if (String(c.id) === ansCls && !ansDirty) {   // ô không sửa: hiện bản mới nhất trong máy
+        if (!('speaking_answer' in body)) $('#ansSpeaking').value = upd.speaking_answer;
+        if (!('grammar_answer' in body)) $('#ansGrammar').value = upd.grammar_answer;
+        ansFill = ansVals();
+      }
+      loadSync();
       if (String(c.id) === ansCls && !ansDirty) ansStatus(`✓ Đã lưu lúc ${new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })}`);
       updateAnsInfo();
     } catch (e) {
       if (String(c.id) === ansCls) {
-        ansDirty = true;
+        ansDirty = true; ansFill = prev;
         ansStatus(`<span class="error">Lỗi lưu: ${esc(e.message)}</span> <button id="ansRetry">Thử lại</button>`);
       }
       toast('Chưa lưu được đáp án: ' + e.message, 4000);
@@ -572,10 +588,19 @@ function saveAnswers({ keepalive = false } = {}) {
 function saveBeforeSwitch() { saveAnswers(); return true; }
 
 $('#clsSel').onchange = e => { saveBeforeSwitch(); syncClass(e.target.value); };
-$('#ansToggle').onclick = () => {
+$('#ansToggle').onclick = async () => {
   const p = $('#ansPanel');
-  if (p.hidden) { if (!ansDirty) resetAnsBase(); updateRevertBtn(); } else saveAnswers();
   p.hidden = !p.hidden;
+  if (p.hidden) { saveAnswers(); return; }
+  if (!ansDirty && curClass() && syncState.state !== 'off') {   // sửa trên bản mới nhất, không phải bản cũ trong máy
+    $('#ansSpeaking').disabled = $('#ansGrammar').disabled = true;
+    ansStatus('Đang lấy đáp án mới nhất…');
+    const ok = await freshAnswers({ ask: false });
+    fillAnswerPanel();
+    if (!ok) toast('Không lấy được đáp án mới nhất từ Google Drive, đây có thể là bản cũ.', 5000);
+  }
+  if (!ansDirty) resetAnsBase();
+  updateRevertBtn();
 };
 $('#ansClose').onclick = () => { saveAnswers(); $('#ansPanel').hidden = true; };
 $('#ansSpeaking').oninput = $('#ansGrammar').oninput = () => {
@@ -590,6 +615,63 @@ $('#ansRevert').onclick = () => {
   ansDirty = true; updateRevertBtn(); saveAnswers();
 };
 window.addEventListener('pagehide', () => saveAnswers({ keepalive: true }));
+
+// ---------- đồng bộ Google Drive (app/drive_sync.py) ----------
+let syncState = { state: '' }, syncAt = 0, skewWarned = false;
+async function applySync(s) {
+  const old = syncState;
+  syncState = s; syncAt = Date.now();
+  const el = $('#syncChip'), t = s.last_ok ? fmtDate(s.last_ok) : 'chưa lần nào';
+  el.hidden = !s.state || s.state === 'off';
+  el.className = 'sync-chip ' + s.state;
+  el.textContent = { ok: '✓ Đã đồng bộ', pending: '↻ Chưa đồng bộ', syncing: '↻ Đang đồng bộ…', error: '⚠ Lỗi đồng bộ' }[s.state] || '';
+  el.title = `Đáp án các lớp và thống kê dùng chung qua Google Drive.\nĐồng bộ lần cuối: ${t}${s.error ? '\n' + s.error : ''}\nBấm để đồng bộ ngay.`;
+  if (s.clock_skew && !skewWarned) { skewWarned = true; toast(`⚠ Đồng hồ máy này lệch khoảng ${Math.round(Math.abs(s.clock_skew) / 60)} phút. Hãy chỉnh lại giờ để app chọn đúng đáp án mới nhất.`, 9000); }
+  if (old.answers_rev !== undefined && s.answers_rev !== old.answers_rev) {   // vừa có đáp án mới từ máy khác
+    const v = ansVals();
+    await loadClasses();
+    if (!ansDirty && (v.s !== ansVals().s || v.g !== ansVals().g)) { resetAnsBase(); updateRevertBtn(); }
+  }
+}
+async function loadSync() { try { await applySync(await api('/api/sync')); } catch {} }
+// Lấy đáp án mới nhất từ Drive. Trả về false nếu không lấy được (ask: hỏi giáo viên có dùng bản trong máy không).
+async function freshAnswers({ ask = true } = {}) {
+  if (syncState.state === 'off') return true;
+  const wait = setTimeout(() => toast('Đang lấy đáp án mới nhất…', 15000), 500);
+  let r;
+  try { r = await api('/api/sync/pull', { method: 'POST' }); }
+  catch { return true; }   // không gọi được server: bước chấm sau đó sẽ báo lỗi
+  finally { clearTimeout(wait); $('#toast').classList.remove('show'); }
+  await applySync(r);
+  if (r.ok) return true;
+  return ask && confirm(`Không lấy được đáp án mới nhất từ Google Drive.\n${r.error}\n\nBản trong máy đồng bộ lần cuối: ${r.last_ok ? fmtDate(r.last_ok) : 'chưa lần nào'}.\nVẫn chấm bằng bản này?`);
+}
+// Trước mỗi lượt chấm. Không chọn lớp thì không dùng đáp án, khỏi kiểm tra.
+let checkingFresh = false;
+async function readyToGrade(cards) {
+  if (checkingFresh || !ensureStudent(cards)) return false;
+  checkingFresh = true;
+  try {
+    await saveAnswers();   // chấm theo đáp án mới nhất đang gõ
+    return !cards.some(c => $('.card-cls', c).value) || await freshAnswers();
+  } finally { checkingFresh = false; }
+}
+$('#syncChip').onclick = async () => {
+  await saveAnswers();
+  applySync({ ...syncState, state: 'syncing' });
+  try {
+    const s = await api('/api/sync', { method: 'POST' });
+    await applySync(s);
+    toast(s.error || 'Đã đồng bộ với Google Drive', s.error ? 6000 : 1800);
+  } catch (e) { toast(e.message, 5000); loadSync(); }
+};
+// đang chờ đẩy thì hỏi liên tục để thấy "Đã đồng bộ", còn lại thỉnh thoảng (máy chủ tự tải về mỗi 5 phút)
+setInterval(() => {
+  if (!document.hidden && Date.now() - syncAt > (['pending', 'syncing'].includes(syncState.state) ? 2500 : 30000)) loadSync();
+}, 1500);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) loadSync(); });
+loadSync();
+
 // ---------- quản lý lớp + danh sách học sinh ----------
 let mgrClass = '', stuDirty = false;
 const fold = s => String(s || '').replace(/[đĐ]/g, 'd').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
@@ -923,8 +1005,7 @@ function updateStartBtn() {
 }
 
 $('#startBtn').addEventListener('click', async () => {
-  if (!ensureStudent(waitingCards())) return;
-  await saveAnswers();   // chấm theo đáp án mới nhất đang gõ
+  if (!await readyToGrade(waitingCards())) return;
   // card mới nằm trên cùng -> chấm từ bài thả trước
   waitingCards().reverse().forEach(c => enqueue(c, false));
   updateStartBtn();
@@ -937,7 +1018,8 @@ function syncClass(v) {
   cards.forEach(c => { $('.card-cls', c).value = String(v || ''); });
   const graded = cards.filter(c => c._state === 'done' || c._state === 'error');
   cards.forEach(c => c._updSaveAns?.());
-  if (graded.length && confirm(`Chấm lại ${graded.length} bài đã chấm theo đáp án của lớp mới?`) && ensureStudent(graded)) graded.forEach(c => enqueue(c, false));
+  if (graded.length && confirm(`Chấm lại ${graded.length} bài đã chấm theo đáp án của lớp mới?`))
+    readyToGrade(graded).then(ok => { if (ok) graded.filter(c => c.isConnected).forEach(c => enqueue(c, false)); });
 }
 
 // Đổi tên học sinh ở thanh trên -> mọi card kéo thả đổi theo (tên trên card kéo thả chỉ để xem)
@@ -1021,7 +1103,7 @@ async function grade(job) {
     showResult(card, data);
     setState(card, 'done');
     if ($('#history').open) loadHistory();
-    loadModels();
+    loadModels(); loadSync();
   } catch (e) {
     if (e.retryable && card.isConnected && (job.tries || 0) < RETRY_DELAYS.length) {
       scheduleRetry(job, e.message);
@@ -1055,7 +1137,7 @@ function createCard({ file, kind, name, classId = '', className = '', student = 
     </div>
     <div class="meta"></div>
     <div class="body"><div class="spinner">Đang chờ…</div></div>`;
-  $('.retry', card).onclick = () => { if (ensureStudent([card])) enqueue(card, true); };
+  $('.retry', card).onclick = async () => { if (await readyToGrade([card])) enqueue(card, true); };
   $('.remove', card).onclick = () => { cancelRetry(card); card.remove(); updateStartBtn(); updateCopyAll(); };
   if (file) $('.pick input', card).onchange = updateCopyAll;
   if (card._source === 'inbox') $('.done-btn', card).onclick = async () => {
@@ -1311,8 +1393,8 @@ function openRotate(card, d, img) {
   };
   $('.rot-more', box).onclick = () => { turn = (turn + 90) % 360; show(); };
   $('.rot-cancel', box).onclick = () => box.remove();
-  $('.rot-go', box).onclick = () => {
-    if (!ensureStudent([card])) return;
+  $('.rot-go', box).onclick = async () => {
+    if (!await readyToGrade([card])) return;
     card._rotate = ((d.usage?.rotate || 0) + turn) % 360;   // server xoay từ ảnh gốc nên cộng với số độ đã xoay
     enqueue(card, true);
   };
@@ -1706,7 +1788,12 @@ function saveAnswerBlock(card, d, state) {
       try {
         const upd = await api(classUrl(c) + '/grammar-answer', sendJson('POST', { text: t }));
         Object.assign(classById(c.id) || c, upd);
-        if (String(c.id) === ansCls && ansDirty) $('#ansGrammar').value = ($('#ansGrammar').value.trimEnd() + '\n\n' + t).trim();
+        if (String(c.id) === ansCls && ansDirty) {
+          const el = $('#ansGrammar');
+          if (el.value === ansFill.g) { el.value = upd.grammar_answer; ansFill.g = el.value; }   // chỉ đang gõ ô video
+          else el.value = (el.value.trimEnd() + '\n\n' + t).trim();
+        }
+        loadSync();
         fillAnswerPanel();
         saved = c.name;
         toast(`Đã thêm vào đáp án lớp ${c.name}`);

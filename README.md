@@ -45,7 +45,7 @@ Nếu muốn thử giao diện mà chưa có key, đặt `MOCK_GEMINI=1` trong f
    - **Lấy đáp án từ bài đã chấm:** với ảnh rõ, đầy đủ, bấm **💾 Lưu vào đáp án** trên card. AI đọc lại ảnh (tốn 1 lượt gọi) và lập đáp án đầy đủ, có tính cả những chỗ bạn đã sửa. Bạn **kiểm tra, sửa** rồi bấm Lưu: đáp án được thêm vào cuối đáp án ngữ pháp của lớp, mỗi bài bắt đầu bằng dòng `### Tên bài`. Dùng được cả với bài "Không tên". Bài cũ không còn dùng thì nên xoá bớt trong **✎ Sửa đáp án** cho đỡ tốn token.
 6. **Quản lý lớp và học sinh:** bấm **👥 Lớp & học sinh** cạnh ô "Lớp:". Bên trái là danh sách lớp: gõ tên lớp mới rồi Enter để thêm, ✎ để đổi tên, 🗑 để xoá. Bấm tên một lớp để sửa danh sách học sinh ở bên phải (mỗi dòng một học sinh) rồi bấm **Lưu danh sách**. Học sinh được lưu bằng **nickname: chỉ giữ từ đầu tiên** của mỗi dòng ("Bin Nguyễn" → "Bin"); trong một lớp không được trùng nickname.
    - **Danh sách lớp và học sinh nằm trong file `lop-hoc/classes.json`** (không nằm trong DB), quản lý bằng git để dùng chung giữa nhiều máy. Sửa trên giao diện thì app ghi lại file, **bạn tự commit** (`git add lop-hoc/classes.json && git commit`). Máy khác `git pull` xong thì app tự đọc lại file và **thay thế toàn bộ** danh sách (quay lại tab là trang tải lại danh sách). Nếu `git pull` bị xung đột, sửa file cho đúng JSON thì app mới đọc lại được.
-   - Đáp án **không** nằm trong file này: mỗi máy giữ đáp án riêng trong DB, gắn với lớp theo tên lớp.
+   - Đáp án **không** nằm trong file này: đáp án ở trong DB, gắn với lớp theo tên lớp, dùng chung giữa các máy qua Google Drive (xem mục "Đồng bộ Google Drive").
    - **Chọn học sinh thì lớp tự chọn theo:** ở ô "Học sinh:" và ô tên trên card kéo thả, ứng dụng gợi ý học sinh của mọi lớp (lớp đang chọn lên đầu, kèm tên lớp). Gõ không dấu cũng được ("tom" → "Tôm"), chọn bằng ↑ ↓ Enter hoặc bấm chuột. Chọn một tên ở thanh trên thì ô "Lớp" đổi sang lớp của học sinh đó, đáp án lớp đó được nạp và mọi card kéo thả đổi theo; chọn tên trên một card thì chỉ tên và lớp của card đó đổi. Học sinh học 2 lớp thì hiện 2 dòng để chọn đúng lớp. Gõ tay đủ tên rồi rời ô cũng tự chọn lớp nếu tên chỉ có ở một lớp. Tên chưa có trong lớp thì có dòng **+ Thêm "…" vào lớp** để thêm nhanh. Thư mục theo dõi cũng tự đổi tên file như `bin_nguyen.jpg` thành "Bin" nếu khớp đúng một học sinh của lớp.
 7. **Lớp và tên học sinh:** đổi **tên** ở thanh trên ("Học sinh:") thì **tất cả card kéo thả đổi theo**; sửa tên trên một card thì **chỉ card đó đổi**, nên có thể chấm bài của nhiều học sinh cùng lúc. Đổi **lớp** ở thanh trên hay ở ô lớp trên bất kỳ card kéo thả nào thì tất cả card kéo thả đều đổi theo. Card đã chấm mà đổi lớp thì ứng dụng hỏi có chấm lại theo đáp án lớp mới không. Card từ thư mục theo dõi và lịch sử không bị ảnh hưởng. Bấm **Xoá tất cả** trước khi chuyển sang học sinh khác. Tên học sinh là **bắt buộc**, dùng để tìm trong lịch sử, thống kê và ghi lên ảnh; không muốn chọn thì chọn **Không tên** (ảnh sẽ không ghi tên).
    - **Chấm màu và âm báo:** icon của tab có chấm vàng khi đang chấm, đỏ khi còn bài lỗi, xanh dương khi xong hết. Hết lượt chấm thì trang kêu một lần (2 nốt lên: xong; 2 nốt trầm xuống: có bài lỗi), kể cả khi bạn đang ở tab khác. Tắt / bật bằng nút **🔔 Âm báo** ở đầu trang.
@@ -74,6 +74,38 @@ powershell -ExecutionPolicy Bypass -File copy-anh\install.ps1
 - Ảnh tạm nằm trong `%LOCALAPPDATA%\zalo-grader-copy\anh` (Windows) hoặc `~/.cache/zalo-grader-copy` (Linux): giữ 3 lần copy gần nhất, xoá hết mỗi lần chương trình khởi động.
 - Chạy lại lệnh cài khi file trong `copy-anh/` có bản mới, hoặc (Linux) khi di chuyển thư mục mã nguồn.
 - Máy Mac chưa có chương trình này: bấm **Tải ảnh về máy** trong hộp hướng dẫn, rồi chọn các ảnh, copy và dán vào Zalo.
+
+## Đồng bộ Google Drive (dùng nhiều máy)
+
+Thống kê (kèm bảng giá, tỷ giá) và đáp án của các lớp được dùng chung giữa các máy qua thư mục `zalo-grader` trên Google Drive của bạn. **Không** đưa lên: ảnh bài làm, nhận xét, lịch sử chấm, API key. Danh sách lớp và học sinh vẫn dùng chung bằng git.
+
+**Bước 1: tạo Client ID (làm một lần, dùng cho mọi máy)** tại https://console.cloud.google.com, bằng tài khoản Google sẽ chứa dữ liệu. Tên các mục có thể khác đôi chút.
+
+1. Tạo một project mới, ví dụ `zalo-grader`.
+2. **APIs & Services → Library**: tìm **Google Drive API**, bấm **Enable**.
+3. **OAuth consent screen** (Google Auth Platform): điền tên app và email, chọn **External**. Sau đó vào **Audience**, bấm **Publish app** để chuyển sang **In production**. Để ở "Testing" thì cứ 7 ngày phải đăng nhập lại.
+4. **Clients → Create client**, loại **Desktop app**. Lưu lại **Client ID** và **Client secret**, không gửi cho ai.
+
+**Bước 2: đăng nhập (làm trên từng máy)**, trong thư mục mã nguồn:
+
+```bash
+docker compose up -d --build
+docker compose run --rm -p 127.0.0.1:53682:53683 grader python -m app.drive_login
+```
+
+Dán Client ID và secret, mở link `http://127.0.0.1:53682/...` hiện ra, chọn tài khoản và cho phép. Google có thể báo app chưa được xác minh vì đây là app của riêng bạn: chọn **Advanced → Go to …**. Xong thì vài giây sau cạnh nút "Sửa đáp án" hiện **✓ Đã đồng bộ**. Các máy phải dùng **cùng Client ID và cùng tài khoản Google**, nếu không sẽ không thấy file của nhau.
+
+**Khi nào đồng bộ**
+- **Đẩy lên:** 10 giây sau thay đổi cuối cùng (chấm hoặc sửa liên tục thì chậm nhất 1 phút).
+- **Tải về:** khi mở app, mỗi 5 phút, trước mỗi lượt chấm, khi mở "Sửa đáp án" và khi mở trang Thống kê. Không lấy được đáp án mới nhất thì app hỏi trước khi chấm; bài trong thư mục theo dõi thì chờ và tự thử lại.
+- **Đổi máy:** đợi thấy **✓ Đã đồng bộ** rồi hãy tắt máy. Muốn nhanh thì bấm vào ô trạng thái đó.
+
+**Cần biết**
+- Nên dùng lần lượt từng máy. Hai máy cùng sửa một đáp án thì bản sửa sau cùng được dùng, bản bị thay được chép vào `data/dap-an-cu/` (giữ 90 ngày). "Sau cùng" tính theo giờ của máy, nên để máy tự cập nhật giờ.
+- Các máy nên chạy cùng một phiên bản app.
+- App chỉ thấy file do chính nó tạo trên Drive. Khoá đăng nhập nằm trong `rclone/` (không đưa vào git, không gửi cho ai). Ngắt kết nối: xoá thư mục `rclone/` và gỡ quyền tại https://myaccount.google.com/connections.
+- Trên Drive có tên lớp và nickname học sinh: đừng chia sẻ thư mục `zalo-grader`.
+- Báo file trên Drive không đọc được: chuột phải vào file đó trên Google Drive, mở quản lý phiên bản và khôi phục bản trước.
 
 ## Thư mục theo dõi
 
@@ -120,6 +152,8 @@ app/service.py     logic chấm dùng chung (chọn AI, cache, giới hạn số
 app/qwen.py        gọi Alibaba Qwen (API tương thích OpenAI), xoay vòng model Qwen
 app/stats.py       số liệu trang thống kê so sánh
 app/static/thong-ke.html  trang thống kê so sánh AI
+app/drive_sync.py  đồng bộ thống kê + đáp án qua Google Drive (rclone)
+app/drive_login.py đăng nhập Google Drive (chạy một lần trên mỗi máy)
 app/watcher.py     thư mục theo dõi: quét, chấm, chuyển vào da-cham/
 app/speaking.py    tách audio bằng ffmpeg rồi gọi Gemini (phát âm)
 app/orient.py      nhận ra ảnh bị xoay ngang / ngược bằng Tesseract (chạy trên máy)
