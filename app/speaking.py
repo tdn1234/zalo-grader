@@ -1,5 +1,7 @@
 """Chấm phát âm: video -> tách audio (ffmpeg) -> Gemini."""
 import logging
+import os
+import random
 import subprocess
 import tempfile
 from pathlib import Path
@@ -25,6 +27,36 @@ class SpeakingResult(BaseModel):
     ending_sounds: list[EndingSound]
     pronunciation: list[PronunciationIssue]
     message: str
+
+
+def error_range() -> tuple[int, int]:
+    """Khoảng số lỗi tối đa (SPEAKING_MIN_ERRORS, SPEAKING_MAX_ERRORS trong .env). Điền sai thì cảnh báo, không làm hỏng app."""
+    log = logging.getLogger("speaking")
+    values = []
+    for name, default in (("SPEAKING_MIN_ERRORS", 2), ("SPEAKING_MAX_ERRORS", 5)):
+        raw = os.getenv(name, "").strip()
+        try:
+            value = int(raw) if raw else default
+        except ValueError:
+            log.warning("%s=%r không phải số nguyên, dùng mặc định %d", name, raw, default)
+            value = default
+        if value < 1:
+            log.warning("%s=%d nhỏ hơn 1, dùng 1", name, value)
+            value = 1
+        values.append(value)
+    low, high = values
+    if low > high:
+        log.warning("SPEAKING_MIN_ERRORS=%d lớn hơn SPEAKING_MAX_ERRORS=%d, tự đổi chỗ", low, high)
+        low, high = high, low
+    return low, high
+
+
+MIN_ERRORS, MAX_ERRORS = error_range()
+
+
+def pick_max_errors() -> int:
+    """Số lỗi tối đa của một bài, ngẫu nhiên mỗi lần chấm. Code tự chọn vì AI hay lặp lại một con số."""
+    return random.randint(MIN_ERRORS, MAX_ERRORS)
 
 
 AUDIO_CODECS = {
@@ -61,7 +93,7 @@ def grade(data: bytes, filename: str, answer: str = "", provider: str = "gemini"
         if answer.strip():
             parts.append(qwen.text_part(prompts.SPEAKING_ANSWER.format(answer=answer.strip())))
         parts.append(qwen.text_part("Hãy nghe và nhận xét bài nói này."))
-        return qwen.generate_json("speaking", parts, SpeakingResult, prompts.SPEAKING_SYSTEM)
+        return qwen.generate_json("speaking", parts, SpeakingResult, prompts.speaking_system(pick_max_errors()))
 
     audio = extract_audio(data, filename)
     if gemini.MOCK:
@@ -73,7 +105,7 @@ def grade(data: bytes, filename: str, answer: str = "", provider: str = "gemini"
     if answer.strip():
         parts.append(prompts.SPEAKING_ANSWER.format(answer=answer.strip()))
     parts.append("Hãy nghe và nhận xét bài nói này.")
-    return gemini.generate_json(parts, SpeakingResult, prompts.SPEAKING_SYSTEM)
+    return gemini.generate_json(parts, SpeakingResult, prompts.speaking_system(pick_max_errors()))
 
 
 def _mock() -> SpeakingResult:

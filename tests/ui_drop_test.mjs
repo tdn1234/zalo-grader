@@ -234,6 +234,22 @@ const px = await page.$eval('#cards canvas', (c, r) => { const g = (x, y) => [..
 check('khung tên nền đỏ, bo góc', px.edge === '225,29,39' && px.corner !== '225,29,39', JSON.stringify(px));
 await page.screenshot({ path: path.join(process.env.SHOT_DIR || tmp, 'name.png') });
 check('góc trên phải có chữ nên tên chuyển sang chỗ khác', !(placed.r.y < 100 && placed.r.x > 500 * placed.scale));
+{ // xem ảnh gốc: mở tab mới, ảnh cùng kích thước, không có nét đỏ; bấm lại dùng lại tab đó
+  const redCount = (pg, sel) => pg.$eval(sel, el => { const c = document.createElement('canvas'); c.width = el.naturalWidth || el.width; c.height = el.naturalHeight || el.height;
+    const x = c.getContext('2d'); x.drawImage(el, 0, 0); const p = x.getImageData(0, 0, c.width, c.height).data; let red = 0;
+    for (let i = 0; i < p.length; i += 4) if (p[i] > 180 && p[i + 1] < 90 && p[i + 2] < 90) red++;
+    return { w: c.width, h: c.height, red }; });
+  const [tab] = await Promise.all([ctx.waitForEvent('page', { timeout: 5000 }), page.click('#cards .orig-img')]);
+  await tab.waitForFunction(() => document.querySelector('img')?.naturalWidth > 0);
+  const o = await redCount(tab, 'img'), g = await redCount(page, '#cards canvas');
+  check('xem ảnh gốc: tab mới, cùng kích thước, không có nét đỏ', o.w === g.w && o.h === g.h && o.red === 0 && g.red > 0, JSON.stringify({ o, g }));
+  const tabs = ctx.pages().length;
+  await page.click('#cards .orig-img');
+  await page.waitForTimeout(500);
+  check('bấm lại "Xem ảnh gốc": dùng lại tab cũ, trang chấm giữ nguyên', ctx.pages().length === tabs && await cards() === 1);
+  await tab.close();
+  await page.bringToFront();
+}
 await page.fill('#stuInp', '');
 check('xoá tên thì ảnh không còn khung tên', await page.$eval('#cards canvas', c => c.dataset.nameRect) === '');
 await page.fill('#stuInp', 'An');
@@ -389,6 +405,7 @@ const clean = await page.$eval('#cards .card', c => ({ msg: !!c.querySelector('.
   canvas: c.querySelector('canvas').width, text: c.querySelector('.no-err').textContent }));
 check('ảnh không có lỗi: chỉ hiện ảnh + "Không có lỗi", vẫn có Copy/Tải ảnh, không có nhận xét',
   !clean.msg && clean.corr === 0 && clean.copy && clean.name && clean.canvas > 0 && /Không có lỗi/.test(clean.text), JSON.stringify(clean));
+check('ảnh không có lỗi: không có nút "Xem ảnh gốc"', !(await page.$('#cards .card .orig-img')));
 
 // ---- lưu kết quả vào đáp án của lớp ----
 await page.evaluate(async () => {

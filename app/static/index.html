@@ -1259,7 +1259,7 @@ function renderGrammar(card, d) {
     <div class="grid2">
       <div>
         <canvas></canvas>
-        <div class="row"><button class="primary copy-img">Copy ảnh đã sửa</button><button class="dl-img">Tải ảnh</button>
+        <div class="row"><button class="primary copy-img">Copy ảnh đã sửa</button><button class="dl-img">Tải ảnh</button><button class="orig-img" title="Mở ảnh chưa vẽ khung đỏ trong tab mới để so sánh">🔍 Xem ảnh gốc</button>
           <label class="name-opt" title="Ghi tên học sinh vào khung đỏ ở chỗ trống trên ảnh (khi có lỗi cần sửa)"><input type="checkbox" class="name-on" checked> Ghi tên lên ảnh</label></div>
       </div>
       <div>
@@ -1438,6 +1438,17 @@ function renderGrammar(card, d) {
     const a = document.createElement('a');
     a.download = (d.filename || 'bai').replace(/\.[^.]+$/, '') + '_da_sua.jpg';
     a.href = canvas.toDataURL('image/jpeg', 0.92); a.click();
+  };
+  // Chrome không cho mở data: URL trong tab mới nên đổi sang blob: URL. Mỗi bài một tên tab: bấm lại thì dùng lại tab đó.
+  let origUrl = '';
+  const orig = $('.orig-img', body);
+  if (orig) orig.onclick = () => {
+    if (!origUrl) {
+      const bytes = Uint8Array.from(atob(d.image.split(',')[1]), ch => ch.charCodeAt(0));
+      origUrl = URL.createObjectURL(new Blob([bytes], { type: 'image/jpeg' }));
+    }
+    const tab = window.open(origUrl, 'anh-goc-' + d.id);
+    if (tab) tab.focus(); else toast('Trình duyệt chặn mở tab mới, hãy cho phép cửa sổ bật lên cho trang này');
   };
 }
 

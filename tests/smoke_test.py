@@ -59,6 +59,53 @@ def test_speaking():
     assert r.json()["usage"]["total"] > 0
 
 
+def test_speaking_random_max_errors():
+    from app import gemini, prompts, qwen, speaking
+
+    low, high = speaking.MIN_ERRORS, speaking.MAX_ERRORS
+    assert {speaking.pick_max_errors() for _ in range(2000)} == set(range(low, high + 1))
+    real = gemini.MOCK, gemini.generate_json, qwen.generate_json, speaking.extract_audio, speaking.pick_max_errors
+    sent = []
+    try:
+        gemini.MOCK = False
+        speaking.extract_audio = lambda *a, **k: b"audio"
+        gemini.generate_json = lambda parts, schema, system: sent.append(system)
+        qwen.generate_json = lambda kind, parts, schema, system: sent.append(system)
+        for n in (2, 5):   # mỗi lần chấm chọn lại số, cả hai AI đều nhận đúng số đó
+            speaking.pick_max_errors = lambda n=n: n
+            for provider in ("gemini", qwen.PROVIDER):
+                speaking.grade(b"x", "a.mp4", "This is my pen.", provider)
+                assert sent[-1] == prompts.speaking_system(n) and f"TỐI ĐA {n} lỗi" in sent[-1]
+                assert "<<" not in sent[-1]
+        assert len(sent) == 4
+    finally:
+        gemini.MOCK, gemini.generate_json, qwen.generate_json, speaking.extract_audio, speaking.pick_max_errors = real
+
+
+def test_speaking_error_range_env():
+    from unittest.mock import patch
+
+    from app import speaking
+
+    cases = [
+        (None, None, (2, 5)),    # không có trong .env
+        ("", " ", (2, 5)),       # để trống
+        ("1", "3", (1, 3)),
+        ("3", "3", (3, 3)),
+        ("abc", "4", (2, 4)),    # không phải số -> mặc định
+        ("0", "-2", (1, 1)),
+        ("6", "3", (3, 6)),      # min > max -> đổi chỗ
+    ]
+    for low, high, expected in cases:
+        env = {"SPEAKING_MIN_ERRORS": low, "SPEAKING_MAX_ERRORS": high}
+        with patch.dict(os.environ):
+            for name, value in env.items():
+                os.environ.pop(name, None)
+                if value is not None:
+                    os.environ[name] = value
+            assert speaking.error_range() == expected, (low, high)
+
+
 def test_speaking_bad_file():
     r = client.post("/api/speaking", files={"file": ("bad.mp4", b"not a video", "video/mp4")})
     assert r.status_code == 400

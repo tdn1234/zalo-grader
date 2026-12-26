@@ -3,6 +3,25 @@
 Cách đánh số: `MAJOR.MINOR.PATCH`. Thêm tính năng thì tăng số giữa (1.1.0), chỉ sửa lỗi thì tăng số cuối (1.0.1).
 Mỗi lần lên bản: sửa file `VERSION` và thêm mục mới **lên đầu** file này. App hiện số version ở đầu trang, bấm vào để xem file này.
 
+## 1.8.0 (26/12/2026)
+
+- **Chấm ngữ pháp**: nút **🔍 Xem ảnh gốc** trên bài có lỗi, mở ảnh chưa vẽ khung đỏ trong tab mới để so sánh. Mỗi bài một tab, bấm lại thì dùng lại tab đó.
+- Có ở bài kéo thả, bài từ thư mục theo dõi và bài mở lại từ lịch sử. Copy ảnh và Tải ảnh vẫn lấy ảnh đã sửa.
+
+## 1.7.0 (26/12/2026)
+
+- **Chấm phát âm**: khoảng số lỗi tối đa (mặc định 2 đến 5) giờ đổi được trong file `.env`: `SPEAKING_MIN_ERRORS` và `SPEAKING_MAX_ERRORS`. Muốn số cố định thì đặt hai số bằng nhau.
+- Sửa xong chạy lại `docker compose up -d`. Bài đã chấm giữ nguyên kết quả, bấm "Chấm lại" để áp dụng số mới.
+- Điền sai (không phải số, nhỏ hơn 1, min lớn hơn max) thì app tự chỉnh và ghi cảnh báo vào log.
+
+## 1.6.0 (25/12/2026)
+
+- **Chấm phát âm**: mỗi bài nhắc tối đa **2 đến 5 lỗi**, số này được chọn ngẫu nhiên mỗi lần chấm (trước đây bài nhiều lỗi thường ra đủ 5 dòng).
+- Lỗi đếm theo từ. Bài nhiều lỗi hơn thì giữ lỗi quan trọng nhất (âm cuối, từ mang nghĩa chính). Bài ít lỗi hơn thì ghi đúng số lỗi nghe được, không bắt thêm cho đủ.
+- Danh sách lỗi trên card cũng theo giới hạn này, khớp với nhận xét.
+- Bấm "Chấm lại" thì chọn số mới. Bài đã chấm trước đây giữ nguyên kết quả.
+- Prompt mới chưa thử với AI thật.
+
 ## 1.5.0 (25/12/2026)
 
 - Bài **trắc nghiệm**: khung chữ nhật đỏ giờ khoanh vào **đáp án đúng** in trên đề, kể cả khi học sinh chọn sai (trước đây khoanh vào lựa chọn sai của học sinh). Không ghi thêm chữ đỏ đáp án bên cạnh cho gọn ảnh.
