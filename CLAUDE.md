@@ -27,6 +27,8 @@ Ngôn ngữ giao tiếp với người dùng: **tiếng Việt**.
 2. **Chấm ngữ pháp qua ảnh** (`/api/grammar`):
    - **PDF** (người dùng chọn 24/12/2026, từ 1.1.0): kéo thả/chọn file `.pdf` -> `POST /api/pdf-pages` (`grammar.pdf_pages`, thư viện `pypdfium2`, khoá `_pdf_lock`) vẽ mỗi trang thành JPEG cạnh dài 1600px -> trình duyệt (`splitPdf`) tạo mỗi trang một card ảnh `tên - trang N.jpg` rồi chấm như ảnh thường (không gửi PDF gốc cho AI: token mỗi trang gần bằng một ảnh, PDF có lớp chữ còn tốn thêm, và khung lỗi phải khớp ảnh canvas). Tối đa `PDF_MAX_PAGES` (10) trang; PDF hỏng/có mật khẩu -> 400. Thư mục theo dõi **chưa** nhận PDF.
    - Ảnh được xoay theo EXIF, thu nhỏ còn 1600px và lưu JPEG. Ảnh này dùng cho cả Gemini lẫn canvas, nên toạ độ khung luôn khớp.
+   - **Tự xoay ảnh ngang / ngược** (`app/orient.py`, từ 1.9.0, người dùng chọn 26/12/2026): Zalo hay làm mất EXIF, AI khoanh rất lệch khi chữ chạy dọc (thử thật cùng `gemini-3.6-flash`: ảnh ngang 2 lỗi, khung sai dòng; xoay thẳng 4 lỗi, khung đúng). Tesseract đọc thử ở 0/180 rồi 90/270 độ, chiều nào ≥ 4 từ và gấp 3 lần các chiều khác thì xoay, không chắc thì giữ nguyên (bản đen trắng chưa đủ 8 từ thì đọc thêm bản màu, cộng lại). **Không dùng `--psm 0`** (báo nhầm ngược 180 độ nhiều, đo trên 55 bài thật). Thiếu Tesseract thì bỏ qua. `usage.rotate` = số độ đã xoay theo chiều kim đồng hồ, `usage.auto_rotated`.
+     - **Nút "↻ Xoay ảnh"** (`openRotate`, chỉ card kéo thả): xem trước rồi mới chấm lại; gửi `rotate` (tính từ ảnh sau EXIF), `card._rotate` giữ cho các lần "Chấm lại" sau. Có `rotate` khác với kết quả đã lưu thì không lấy cache.
    - **Không có đáp án sẵn.** Gemini tự đọc đề, tự giải, rồi trả về `corrections[]`, mỗi mục gồm `box_2d` ([ymin, xmin, ymax, xmax], thang 0–1000), `wrong`, `correct`, `reason`.
    - Prompt dặn khung ôm sát chữ sai, mỗi lỗi một khung, các khung không chồng nhau (`_BOX_RULES` trong prompts.py, dùng cho cả Gemini và Qwen).
    - **Số câu** (`number`, từ 1.3.0, người dùng chọn 25/12/2026): AI trả số câu như in trên đề ("Question 3"/"Câu 3" -> "3", số đầu câu "3."/"b)"), không thấy thì "". Trường **bắt buộc** trong `Correction` (google-genai đưa `default` vào schema gửi Gemini, chưa chắc API nhận); `QwenCorrection` có default "". Canvas chỉ ghi "3. goes" khi chữ đáp án phải dời ra xa (nhánh `!rect`, có mũi tên / `arrow`); danh sách lỗi ghi "Câu 3:". Gộp lỗi giữ số của lỗi đầu. Kết quả cũ không có `number` vẫn vẽ bình thường. MOCK xanh dương nhạt: số 1-5; hồng tím: câu `arrow` số 6, câu `choice` số 4.
@@ -39,6 +41,7 @@ Ngôn ngữ giao tiếp với người dùng: **tiếng Việt**.
      - **Lưu xong**: giữ ô đáp án (chỉ đọc), mờ cả hai nút "✓ Đã lưu…". Chấm lại thì ô bị xoá, nút bật lại; đáp án đã lưu của lớp **giữ nguyên** (người dùng chọn 19/12/2026).
    - **Tên học sinh trên ảnh**: khi còn ≥1 lỗi được chọn, có tên (không phải "Không tên") và tick "Ghi tên lên ảnh" (mặc định bật): nền đỏ bo nhẹ 4 góc, chữ trắng cỡ ≈1,5 lần chữ đáp án (tối đa W/14, tên dài thì thu nhỏ cho vừa chiều ngang). Vị trí do trình duyệt tự tìm (`buildInkGrid`: lưới ô, ô có độ tương phản > 45 hoặc tối là có chữ, nới 1 ô; `findFreeSpot`: tránh khung lỗi, chữ đáp án, mũi tên, chọn chỗ trống **gần tâm ảnh nhất**). Không có chỗ trống thì thêm dải trắng phía trên ảnh, tên ở giữa. `canvas.dataset.nameRect` dùng cho test.
    - Giáo viên có thể bỏ chọn lỗi Gemini đánh dấu nhầm hoặc sửa đáp án, ảnh vẽ lại ngay. Sau đó Copy ảnh (clipboard PNG) hoặc Tải ảnh.
+   - **Đáp án dài không bị cắt** (người dùng yêu cầu 26/12/2026, từ 1.8.1): một dòng rộng > 30% ảnh (`long`) mà không đặt vừa cạnh khung thì `answerBlocks` thử cỡ chữ 100/85/70/60% × 1-3 dòng (ngắt giữa từ), cạnh khung trước, rồi chỗ trống + mũi tên; vẫn không vừa thì `wrapText` thêm dòng, nhỏ tiếp (từ quá dài thì ngắt giữa từ). Đáp án ngắn giữ một dòng, cỡ gốc `fs0`; tên học sinh tính theo `fs0`. Ô sửa đáp án là `textarea.fix` (tự cao, Enter không xuống dòng).
    - **Xem ảnh gốc** (`.orig-img`, người dùng chọn 26/12/2026, từ 1.8.0): chỉ trên card có lỗi, mở `d.image` (ảnh đã chuẩn hoá, chưa vẽ) trong **tab mới** qua blob URL (Chrome chặn mở `data:` URL), tên tab `anh-goc-<id>` nên bấm lại dùng lại tab. Copy/Tải vẫn lấy ảnh đã sửa.
    - **Copy ảnh đã chọn** (`.copy-picked`, cạnh mỗi nút `.copy-all`; `pickedCards`, người dùng chọn 24/12/2026): ô tick "Chọn" (`.pick`) trên đầu card kéo thả, chỉ hiện khi card nằm trong `errorCards()`, mặc định tắt; copy giống "Copy tất cả" nhưng chỉ ảnh đã tick. `copySource` nhớ nhóm ảnh của lần copy gần nhất cho nút Thử lại / Tải ảnh về máy trong `#copyHelp`.
    - **Copy tất cả ảnh có lỗi** (`.copy-all`: trong toolbar và cuối trang; `copyAllImages`, người dùng chọn 21/12/2026: dán một lần vào Zalo Web phải ra ảnh rời): chỉ ảnh kéo thả đã chấm, còn ≥1 lỗi được chọn (`card._errCanvas`), bài thả trước đứng trước; khác tên học sinh thì `confirm`. Chrome chỉ copy được 1 ảnh/lần nên gửi JPEG tới `copy-anh/copy_helper.py` (chạy **ngoài Docker**, `127.0.0.1:8765`, Python + GTK3 qua X11/XWayland, chỉ nhận Origin `localhost:8000`), nó đưa `text/uri-list` vào clipboard (tên file **không dấu**: Chrome sập khi dán file tên có dấu nếu locale không phải UTF-8). Cài bằng `copy-anh/install.sh` (systemd user). **Windows**: `copy_helper.ps1` (PowerShell 5.1 có sẵn, `SetFileDropList`) + `install.ps1` (chép vào `%LOCALAPPDATA%\zalo-grader-copy`, shortcut trong Startup); hai file .ps1 phải giữ **UTF-8 có BOM**; phần HTTP đã test bằng pwsh trên Linux, **chưa thử trên Windows thật**. Không gọi được thì hiện hộp `#copyHelp` (`copyInstall`: lệnh theo hệ điều hành, Copy lệnh / Thử lại / Tải ảnh về máy), không tự tải ảnh. 1 ảnh thì dùng clipboard của trình duyệt.
@@ -94,13 +97,14 @@ app/gemini.py      generate_json(): structured output (pydantic schema), xoay v�
 app/speaking.py    extract_audio() + grade() + SpeakingResult
 app/grammar.py     pdf_pages() (PDF -> ảnh từng trang) + prepare_image() + _clean() kẹp toạ độ box + GrammarResult; hỗ trợ HEIC
 VERSION, RELEASE_NOTES.md  số version + ghi chú phát hành (Dockerfile chép vào /srv); GET /api/version trả cả hai, header hiện "v…" (#verBtn), bấm mở hộp #relNotes (markdown tối giản mdLite)
+app/orient.py      detect(): nhận ra chiều ảnh bằng Tesseract; rotate()
 app/prompts.py     TẤT CẢ prompt và cách xưng hô (sửa ở đây để đổi giọng văn)
 app/static/index.html  vanilla JS: hàng đợi phía client (5 file cùng lúc), card kết quả, canvas draw(), panel đáp án, lịch sử
 tests/smoke_test.py    kiểm tra endpoint, cache, lịch sử, dọn dữ liệu ở chế độ MOCK (không cần API key, DB tạm)
 tests/ui_drop_test.mjs kéo thả THẬT qua Chrome (CDP Input.dispatchDragEvent) vào nhiều vị trí; nút Bắt đầu chấm; đồng bộ lớp/tên; vị trí tên trên ảnh; copy tất cả / đã chọn; banner trả phí. Cần server MOCK (DB sạch: chạy lại trên DB cũ thì trúng cache, test hỏng) + playwright-core
 ```
 
-Stack: Python 3.12, FastAPI, google-genai SDK, Pillow (+pillow-heif), pypdfium2, ffmpeg, Docker.
+Stack: Python 3.12, FastAPI, google-genai SDK, Pillow (+pillow-heif), pypdfium2, ffmpeg, Tesseract, Docker.
 Gemini: **gói miễn phí** của AI Studio, **xoay vòng nhiều model** qua `GEMINI_MODELS` (danh sách, thử lần lượt). Mặc định: 3.8-flash, 3.7-flash, 3.6-flash, 3.5-flash. **Không dùng bản lite** (chấm ảnh ngữ pháp kém) và 2.5-flash (Google báo 404 "no longer available to new users"), bỏ 13/12/2026. `GEMINI_MODEL` cũ chỉ được đưa lên đầu nếu khác `gemini-flash-latest` (alias này chung hạn mức với một model trong danh sách).
 - 429 theo ngày (quotaId chứa `PerDay`) -> bỏ qua model đến nửa đêm giờ Thái Bình Dương (`next_reset()`); 429 theo phút -> bỏ qua theo `retryDelay` (mặc định 60s); 404/403/400 "model not found/not supported" -> bỏ qua đến khi khởi động lại; 5xx -> thử lại 1 lần sau 3s rồi bỏ qua 30s; 400 khác (dữ liệu, API key) -> báo lỗi luôn, không đổi model. Trạng thái model lưu trong bộ nhớ; số lần gọi theo ngày lưu bảng `model_usage`.
 - **Dropdown "AI"** (`service.CHOICES`, `/api/providers` trả `current` = id lựa chọn, `PUT /api/settings/provider`), lưu **trong bộ nhớ**, áp dụng cho cả upload lẫn watcher: `mix` "Video: Alibaba Qwen · Ảnh: Gemini" (**mặc định** khi có `DASHSCOPE_API_KEY`, không có thì mờ), `gemini-auto` "Gemini (miễn phí → trả phí khi hết lượt)" (mặc định khi chỉ có key Gemini trả phí, không có key nào thì mặc định `gemini`), `gemini-paid` "Gemini (chỉ trả phí, nhanh)" (cả video lẫn ảnh; `gemini.paid_first`: gọi key trả phí trước, làn trả phí; key lỗi hoặc đủ giới hạn ngày thì tự dùng key miễn phí, card ghi "miễn phí"; người dùng quyết định 18/12/2026), `gemini` "chỉ miễn phí", `alibaba` (**ẩn** trừ khi `ENABLE_ALIBABA=1`). Các lựa chọn Gemini dùng chung provider `gemini` (cache, lịch sử); `service.get_provider(kind)` trả provider theo loại bài.
@@ -125,12 +129,12 @@ Gemini: **gói miễn phí** của AI Studio, **xoay vòng nhiều model** qua `
 cp .env.example .env   # điền GEMINI_API_KEY
 docker compose up -d --build     # http://localhost:8000
 
-# Dev không dùng Docker (máy cần có ffmpeg)
+# Dev không dùng Docker (máy cần có ffmpeg; tesseract-ocr để tự xoay ảnh)
 python -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
 MOCK_GEMINI=1 uvicorn app.main:app --reload    # chế độ giả lập, không cần key
 
-# Smoke test (MOCK, cần ffmpeg): pip install -r requirements-dev.txt
+# Smoke test (MOCK, cần ffmpeg + tesseract-ocr): pip install -r requirements-dev.txt
 python tests/smoke_test.py
 # Máy không có ffmpeg/python deps: chạy trong image Docker
 docker build -t zalo-grader-test . && docker run --rm -v "$PWD":/repo -w /repo zalo-grader-test \

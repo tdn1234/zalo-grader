@@ -407,6 +407,80 @@ check('ảnh không có lỗi: chỉ hiện ảnh + "Không có lỗi", vẫn c�
   !clean.msg && clean.corr === 0 && clean.copy && clean.name && clean.canvas > 0 && /Không có lỗi/.test(clean.text), JSON.stringify(clean));
 check('ảnh không có lỗi: không có nút "Xem ảnh gốc"', !(await page.$('#cards .card .orig-img')));
 
+// ---- đáp án dài: xuống dòng, nhỏ chữ, không cắt chữ ----
+{
+  const LONG = 'My grandmother usually goes to the market near her house every Sunday morning to buy fresh vegetables, fish and some flowers for our family.';
+  const WORD = 'pneumonoultramicroscopicsilicovolcanoconiosis'.repeat(4);
+  const box = (box_2d, correct, more = {}) => ({ box_2d, wrong: 'x', correct, reason: 'thử', number: '', type: 'box', ...more });
+  const cases = {
+    'câu dài, khung ở giữa': [box([400, 300, 440, 500], LONG)],
+    'câu dài, khung sát mép phải': [box([300, 850, 340, 990], LONG)],
+    'câu dài, khung sát góc dưới': [box([950, 10, 995, 200], LONG)],
+    'một từ rất dài': [box([400, 100, 440, 300], WORD)],
+    'nhiều câu dài sát nhau': [0, 1, 2, 3].map(k => box([200 + k * 60, 100, 240 + k * 60, 900], LONG, { number: String(k + 1) })),
+    'câu dài, mũi tên (trắc nghiệm)': [box([500, 400, 540, 480], LONG, { type: 'arrow', number: '6' })],
+    'đáp án ngắn': [box([400, 300, 440, 400], "didn't go")],
+  };
+  let corrections = [];
+  await page.route('**/api/grammar', async route => { const r = await route.fetch(); await route.fulfill({ response: r, json: { ...await r.json(), corrections } }); });
+  await page.fill('#stuInp', 'Không tên');
+  let k = 0;
+  for (const [name, list] of Object.entries(cases)) {
+    corrections = list;
+    await page.click('#clear');
+    await page.setInputFiles('#picker', { name: `dai-${++k}.png`, mimeType: 'image/png', buffer: Buffer.concat([await makeImage(false), Buffer.from('dai' + k)]) });
+    await page.click('#startBtn');
+    await page.waitForFunction(() => document.querySelector('#cards canvas')?.dataset.layout, null, { timeout: 15000 });
+    const r = await page.$eval('#cards canvas', c => { const L = JSON.parse(c.dataset.layout), x = c.getContext('2d');
+      const sq = s => s.replace(/\s+/g, '');
+      const hit = (a, b) => a[0] < b[0] + b[2] && b[0] < a[0] + a[2] && a[1] < b[1] + b[3] && b[1] < a[1] + a[3];
+      return { L, W: c.width, H: c.height, full: L.every(i => sq(i.lines.join('')) === sq(i.text)),
+        inside: L.every(i => { x.font = answerFont(i.fs); return i.rect[0] >= 0 && i.rect[1] >= 0 && i.rect[1] + i.rect[3] <= c.height + 0.5
+          && i.lines.every(l => i.rect[0] + x.measureText(l).width <= c.width + 0.5); }),
+        margin: L.every(i => i.rect[0] >= 4 && i.rect[0] + i.rect[2] <= c.width - 4),   // không dính sát mép trái / phải
+        overlap: L.flatMap((a, i) => L.filter((b, j) => j !== i && (hit(a.rect, b.rect) || hit(a.rect, b.box)))).length }; });
+    const info = r.L.map(i => `${i.lines.length} dòng, cỡ ${i.fs}/${i.fs0}${i.arrow ? ', mũi tên' : ''}`).join(' | ');
+    fs.writeFileSync(path.join(process.env.SHOT_DIR || tmp, `dai-${k}.png`), Buffer.from((await page.$eval('#cards canvas', c => c.toDataURL('image/png'))).split(',')[1], 'base64'));
+    if (name === 'đáp án ngắn') check('đáp án ngắn: vẫn một dòng, giữ nguyên cỡ chữ', r.L[0].lines.length === 1 && r.L[0].fs === r.L[0].fs0 && !r.L[0].arrow, info);
+    else check(`${name}: đủ chữ, nằm trọn trong ảnh, không đè nhau`, r.full && r.inside && r.margin && r.overlap === 0 && r.L.every(i => i.lines.length > 1 || i.fs < i.fs0), info);
+  }
+  await page.unroute('**/api/grammar');
+  await page.fill('#cards .corr .fix', LONG);
+  const fix = () => page.$eval('#cards .corr .fix', t => ({ v: t.value, h: t.clientHeight, s: t.scrollHeight }));
+  const f1 = await fix();
+  await page.press('#cards .corr .fix', 'Enter');
+  check('ô sửa đáp án: cao theo nội dung, Enter không tạo dòng mới', f1.s <= f1.h + 1 && f1.h > 40 && (await fix()).v === LONG, JSON.stringify(f1));
+  check('gõ câu dài vào ô sửa: ảnh vẽ lại, xuống dòng', await page.$eval('#cards canvas', c => JSON.parse(c.dataset.layout)[0].lines.length) > 1);
+}
+
+// ---- xoay ảnh bằng tay: xem trước, chấm lại đúng chiều đã chọn ----
+{
+  await page.click('#clear');
+  await page.setInputFiles('#picker', { name: 'xoay.png', mimeType: 'image/png', buffer: Buffer.concat([await makeImage(false), Buffer.from('xoay')]) });
+  await page.click('#startBtn');
+  const size = () => page.$eval('#cards canvas', c => c.width + 'x' + c.height);
+  const drawn = want => page.waitForFunction(w => { const c = document.querySelector('#cards canvas'); return c?.dataset.layout && c.width + 'x' + c.height === w; }, want, { timeout: 15000 });
+  await drawn('1000x800');
+  const n0 = gradeRequests;
+  await page.click('#cards .rot-img');
+  const pv = () => page.$eval('#cards .rot-box canvas', c => c.width < c.height);
+  const p1 = await pv();
+  await page.click('#cards .rot-more'); const p2 = await pv();
+  await page.click('#cards .rot-more');
+  check('xoay ảnh: xem trước xoay theo từng lần bấm, chưa gửi chấm', p1 && !p2 && await pv() && gradeRequests === n0);
+  await page.click('#cards .rot-go');
+  await drawn('800x1000');
+  check('xoay ảnh: chấm lại đúng 1 lần, ảnh trên card theo chiều mới', gradeRequests === n0 + 1 && await page.$eval('#cards .card', c => c._rotate) === 270, await size());
+  await page.click('#cards .retry');
+  await page.waitForFunction(() => document.querySelector('#cards .card')._state === 'done');
+  await drawn('800x1000');
+  await page.click('#cards .rot-img'); await page.click('#cards .rot-go');
+  await drawn('1000x800');
+  check('"Chấm lại" giữ chiều đã chọn, xoay tiếp thì cộng dồn', await page.$eval('#cards .card', c => c._rotate) === 0, await size());
+  await page.click('#cards .rot-img'); await page.click('#cards .rot-cancel');
+  check('xoay ảnh: bấm Huỷ thì đóng xem trước', !(await page.$('.rot-box')));
+}
+
 // ---- lưu kết quả vào đáp án của lớp ----
 await page.evaluate(async () => {
   const j = (m, b) => ({ method: m, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) });
@@ -426,7 +500,7 @@ page.once('dialog', d => d.accept());
 await page.selectOption('#clsSel', 'Lop DA');
 await page.waitForFunction(() => document.querySelector('#cards .card .save-ans:not([disabled])'), null, { timeout: 15000 });
 check('nút ghi rõ tên lớp', /Lưu vào đáp án lớp Lop DA/.test(await page.textContent('#cards .save-ans')));
-await page.fill('#cards .corr input[type=text]', 'cô sửa');
+await page.fill('#cards .corr .fix', 'cô sửa');
 await page.click('#cards .save-ans');
 await page.waitForSelector('#cards .ans-box:not([hidden])');
 const preview = await page.inputValue('#cards .ans-text');

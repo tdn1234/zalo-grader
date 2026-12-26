@@ -130,7 +130,7 @@ def set_provider(c: str) -> str:
     return _choice
 
 
-async def _call(provider: str, kind: str, data: bytes, filename: str, answer: str):
+async def _call(provider: str, kind: str, data: bytes, filename: str, answer: str, rotate: int | None = None):
     """Chờ đến lượt rồi gọi AI. Trả về (ảnh hoặc None, kết quả, usage, thời gian chấm ms)."""
     image = None
     async with _slot(lambda: _lane(provider)):
@@ -138,7 +138,7 @@ async def _call(provider: str, kind: str, data: bytes, filename: str, answer: st
         if kind == "speaking":
             result, usage = await run_in_threadpool(speaking.grade, data, filename, answer, provider)
         else:
-            image, result, usage = await run_in_threadpool(grammar.grade, data, answer, provider)
+            image, result, usage = await run_in_threadpool(grammar.grade, data, answer, provider, rotate)
         return image, result, usage, int((time.monotonic() - started) * 1000)
 
 
@@ -150,9 +150,10 @@ def _both_failed(ali: gemini.GeminiError, gem: gemini.GeminiError) -> gemini.Gem
 
 
 async def grade(kind: str, data: bytes, filename: str, cls: dict | None, student: str | None = None,
-                force: bool = False, provider: str | None = None) -> tuple[dict, bool]:
+                force: bool = False, provider: str | None = None, rotate: int | None = None) -> tuple[dict, bool]:
     """Chấm một file bằng AI đang chọn. Trả về (dòng results, cached). Ném ValueError / gemini.GeminiError.
-    student: None = không rõ (giữ tên đã lưu khi lấy từ cache), "" = giáo viên chọn "Không tên"."""
+    student: None = không rõ (giữ tên đã lưu khi lấy từ cache), "" = giáo viên chọn "Không tên".
+    rotate: số độ xoay ảnh do giáo viên chọn, None = tự nhận ra (chỉ bài ngữ pháp)."""
     provider = provider or get_provider(kind)
     answer = cls[db.ANSWER_FIELD[kind]].strip() if cls else ""
     class_name = cls["name"] if cls else ""
@@ -160,8 +161,8 @@ async def grade(kind: str, data: bytes, filename: str, cls: dict | None, student
 
     def cached(p: str) -> dict | None:  # cache riêng theo AI: đổi AI thì chấm mới để so sánh được
         row = None if force else db.find_cached(kind, file_hash, db.answer_hash(answer), p)
-        if not row:
-            return None
+        if not row or (rotate is not None and json.loads(row["usage"] or "{}").get("rotate", 0) != rotate):
+            return None   # chưa chấm, hoặc đã chấm ở chiều ảnh khác
         changes = {"class_name": class_name}
         if student is not None:
             changes["student"] = student
@@ -171,7 +172,7 @@ async def grade(kind: str, data: bytes, filename: str, cls: dict | None, student
         return row, True
 
     try:
-        image, result, usage, latency_ms = await _call(provider, kind, data, filename, answer)
+        image, result, usage, latency_ms = await _call(provider, kind, data, filename, answer, rotate)
     except gemini.GeminiError as e:
         if provider != qwen.PROVIDER:
             raise
@@ -181,7 +182,7 @@ async def grade(kind: str, data: bytes, filename: str, cls: dict | None, student
         if row := cached(provider):
             return {**row, "usage": json.dumps({**json.loads(row["usage"] or "{}"), "fallback": fallback})}, True
         try:
-            image, result, usage, latency_ms = await _call(provider, kind, data, filename, answer)
+            image, result, usage, latency_ms = await _call(provider, kind, data, filename, answer, rotate)
         except gemini.GeminiError as e2:
             raise _both_failed(e, e2) from e2
         usage = {**usage, "fallback": fallback}

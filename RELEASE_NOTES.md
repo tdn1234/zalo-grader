@@ -3,6 +3,19 @@
 Cách đánh số: `MAJOR.MINOR.PATCH`. Thêm tính năng thì tăng số giữa (1.1.0), chỉ sửa lỗi thì tăng số cuối (1.0.1).
 Mỗi lần lên bản: sửa file `VERSION` và thêm mục mới **lên đầu** file này. App hiện số version ở đầu trang, bấm vào để xem file này.
 
+## 1.9.0 (26/12/2026)
+
+- **Ảnh bị xoay ngang hoặc ngược**: app tự nhận ra và xoay thẳng trước khi chấm, để khung đỏ nằm đúng chữ sai. Trước đây ảnh ngang thường bị khoanh lệch và bỏ sót lỗi.
+- Việc nhận ra chiều ảnh chạy trên máy, không tốn lượt AI, mỗi ảnh chậm thêm vài giây. Không chắc chắn (ví dụ ảnh toàn chữ viết tay) thì giữ nguyên ảnh.
+- Nút **↻ Xoay ảnh** trên bài ngữ pháp kéo thả: xoay cho thẳng, xem trước rồi bấm "Chấm lại với chiều này".
+- Ảnh trên card, ảnh copy và "Xem ảnh gốc" đều là ảnh đã xoay thẳng. Bài đã chấm trước đây thì bấm "Chấm lại".
+
+## 1.8.1 (26/12/2026)
+
+- **Chấm ngữ pháp**: đáp án dài trên ảnh giờ tự xuống dòng và nhỏ chữ cho vừa, không còn bị cắt mất chữ ở mép ảnh. Đáp án ngắn vẫn như cũ.
+- Ô sửa đáp án bên phải tự cao lên để thấy cả câu.
+- Bài đã chấm mở lại cũng được vẽ theo cách mới, không cần chấm lại.
+
 ## 1.8.0 (26/12/2026)
 
 - **Chấm ngữ pháp**: nút **🔍 Xem ảnh gốc** trên bài có lỗi, mở ảnh chưa vẽ khung đỏ trong tab mới để so sánh. Mỗi bài một tab, bấm lại thì dùng lại tab đó.

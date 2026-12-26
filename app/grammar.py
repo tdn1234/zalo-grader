@@ -9,7 +9,7 @@ from typing import Literal
 from PIL import Image, ImageOps
 from pydantic import BaseModel
 
-from . import gemini, prompts, qwen
+from . import gemini, orient, prompts, qwen
 
 try:  # ảnh HEIC từ iPhone
     from pillow_heif import register_heif_opener
@@ -118,9 +118,20 @@ def prepare_image(data: bytes) -> bytes:
     except Exception as e:
         raise ValueError("Không đọc được ảnh (hỗ trợ JPG, PNG, WEBP, HEIC; PDF thì kéo thả vào trang để tách từng trang).") from e
     im.thumbnail((MAX_SIDE, MAX_SIDE))
+    return _jpeg(im)
+
+
+def _jpeg(im: Image.Image) -> bytes:
     buf = io.BytesIO()
     im.save(buf, format="JPEG", quality=88)
     return buf.getvalue()
+
+
+def straighten(image: bytes, rotate: int | None) -> tuple[bytes, int]:
+    """Xoay ảnh cho chữ thẳng trước khi gửi AI. rotate: số độ theo chiều kim đồng hồ do giáo viên chọn, None = tự nhận ra.
+    Trả về (ảnh, số độ đã xoay). Ảnh đã xoay cũng là ảnh để vẽ, nên toạ độ khung vẫn khớp."""
+    deg = orient.detect(image) if rotate is None else rotate
+    return (_jpeg(orient.rotate(Image.open(io.BytesIO(image)), deg)), deg) if deg else (image, 0)
 
 
 def _box(b: list) -> list[int] | None:
@@ -205,21 +216,26 @@ def _clean(result: GrammarResult, size: tuple[int, int] = (1000, 1000)) -> Gramm
     return result
 
 
-def grade(data: bytes, answer: str = "", provider: str = "gemini") -> tuple[bytes, GrammarResult, dict]:
-    image = prepare_image(data)
+def grade(data: bytes, answer: str = "", provider: str = "gemini", rotate: int | None = None) -> tuple[bytes, GrammarResult, dict]:
+    image, deg = straighten(prepare_image(data), rotate)
+    result, usage = _grade_image(image, answer, provider)
+    return image, result, {**usage, "rotate": deg, "auto_rotated": bool(deg) and rotate is None}
+
+
+def _grade_image(image: bytes, answer: str, provider: str) -> tuple[GrammarResult, dict]:
     if provider == qwen.PROVIDER:
         if gemini.MOCK:
-            return image, _clean(_mock(image)), gemini.mock_usage({"IMAGE": 1200, "TEXT": 800}, provider)
+            return _clean(_mock(image)), gemini.mock_usage({"IMAGE": 1200, "TEXT": 800}, provider)
         parts = [qwen.image_part(image)]
         if answer.strip():
             parts.append(qwen.text_part(prompts.GRAMMAR_ANSWER.format(answer=answer.strip())))
         parts.append(qwen.text_part("Hãy chấm bài làm trong ảnh này."))
         res, usage = qwen.generate_json("grammar", parts, QwenGrammarResult, prompts.GRAMMAR_SYSTEM_QWEN)
         w, h = Image.open(io.BytesIO(image)).size
-        return image, _clean(from_qwen(res, w, h), (w, h)), usage
+        return _clean(from_qwen(res, w, h), (w, h)), usage
 
     if gemini.MOCK:
-        return image, _clean(_mock(image)), gemini.mock_usage({"IMAGE": 1100, "TEXT": 700})
+        return _clean(_mock(image)), gemini.mock_usage({"IMAGE": 1100, "TEXT": 700})
 
     from google.genai import types
 
@@ -228,7 +244,7 @@ def grade(data: bytes, answer: str = "", provider: str = "gemini") -> tuple[byte
         parts.append(prompts.GRAMMAR_ANSWER.format(answer=answer.strip()))
     parts.append("Hãy chấm bài làm trong ảnh này.")
     result, usage = gemini.generate_json(parts, GrammarResult, prompts.GRAMMAR_SYSTEM)
-    return image, _clean(result, Image.open(io.BytesIO(image)).size), usage
+    return _clean(result, Image.open(io.BytesIO(image)).size), usage
 
 
 # ---------- đọc đáp án đầy đủ từ ảnh đã chấm (nút "Lưu vào đáp án") ----------

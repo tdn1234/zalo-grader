@@ -232,6 +232,63 @@ def test_grammar_resizes():
     assert max(im.size) <= MAX_SIDE
 
 
+def make_text_image(turn: int = 0) -> bytes:
+    """Trang chữ in, sau đó xoay NGƯỢC chiều kim đồng hồ turn độ (muốn thẳng lại thì xoay theo chiều kim đồng hồ turn độ)."""
+    from PIL import ImageDraw, ImageFont
+
+    im = Image.new("RGB", (900, 1200), "white")
+    d = ImageDraw.Draw(im)
+    for i in range(12):
+        d.text((60, 60 + i * 80), "Where does your mother work every morning", font=ImageFont.load_default(36), fill="black")
+    buf = io.BytesIO()
+    im.rotate(turn, expand=True).save(buf, format="PNG")
+    return buf.getvalue()
+
+
+def test_auto_rotate():
+    from app import grammar, orient
+
+    assert orient.pick({0: 0, 90: 4, 180: 0, 270: 43}) == 270     # số đo của ảnh lỗi thật
+    assert orient.pick({0: 2, 180: 3, 90: 0, 270: 0}) == 0         # ít từ: không chắc -> giữ nguyên
+    assert orient.pick({0: 5, 180: 9, 90: 0, 270: 0}) == 0         # chênh lệch không rõ
+    for turn in (0, 90, 180, 270):
+        image = grammar.prepare_image(make_text_image(turn))
+        assert orient.detect(image) == turn, turn
+        fixed, deg = grammar.straighten(image, None)
+        assert deg == turn and Image.open(io.BytesIO(fixed)).size == (900, 1200)
+    assert orient.detect(grammar.prepare_image(make_image())) == 0   # ảnh trắng
+    real = orient._count_words
+    try:   # máy không có Tesseract: vẫn chấm được
+        def missing(im):
+            raise FileNotFoundError("tesseract")
+        orient._count_words = missing
+        orient.detect.cache_clear()
+        assert orient.detect(grammar.prepare_image(make_text_image(90))) == 0
+    finally:
+        orient._count_words = real
+        orient.detect.cache_clear()
+
+
+def test_rotate_api_and_cache():
+    import base64
+
+    data = make_text_image(90)
+
+    def post(**form):
+        r = client.post("/api/grammar", files={"file": ("ngang.png", data, "image/png")}, data=form)
+        assert r.status_code == 200, r.text
+        d = r.json()
+        return d, Image.open(io.BytesIO(base64.b64decode(d["image"].split(",")[1]))).size
+
+    d, size = post()
+    assert size == (900, 1200) and d["usage"]["rotate"] == 90 and d["usage"]["auto_rotated"] is True
+    d, size = post(rotate="0")        # giáo viên chọn chiều khác: không lấy kết quả cũ
+    assert not d["cached"] and size == (1200, 900) and d["usage"]["rotate"] == 0 and not d["usage"]["auto_rotated"]
+    assert post(rotate="0")[0]["cached"] and post()[0]["cached"]
+    r = client.post("/api/grammar", files={"file": ("ngang.png", data, "image/png")}, data={"rotate": "45"})
+    assert r.status_code == 400
+
+
 def _class(name: str) -> dict:
     return next(c for c in client.get("/api/classes").json() if c["name"] == name)
 

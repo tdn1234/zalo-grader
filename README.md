@@ -38,6 +38,7 @@ Nếu muốn thử giao diện mà chưa có key, đặt `MOCK_GEMINI=1` trong f
    - Ảnh **không có lỗi** chỉ hiện ảnh đã upload và dòng **✓ Không có lỗi** (vẫn có Copy ảnh / Tải ảnh), không có nhận xét.
    - Nếu có tên học sinh và còn lỗi cần sửa, tên được ghi trong khung đỏ ở chỗ trống trên ảnh (không đè lên chữ; ảnh kín chữ thì thêm dải trắng phía trên). Bỏ tick **Ghi tên lên ảnh** nếu không muốn.
    - Bấm **Copy ảnh đã sửa** rồi dán vào Zalo bằng Ctrl+V, hoặc bấm **Tải ảnh**.
+   - Ảnh chụp ngang hoặc ngược: app tự xoay thẳng trước khi chấm. Nếu app không nhận ra, bấm **↻ Xoay ảnh**, xoay tới khi thẳng rồi bấm **Chấm lại với chiều này**.
    - Bấm **🔍 Xem ảnh gốc** để mở ảnh chưa vẽ khung đỏ trong tab mới, tiện so sánh.
    - **📋 Copy tất cả ảnh có lỗi** (đầu và cuối trang): copy mọi ảnh kéo thả còn lỗi, Ctrl+V một lần vào Zalo Web ra các ảnh rời. Cần cài thêm một lần, xem mục "Copy tất cả ảnh".
 5. **Đáp án:** chọn lớp ở ô "Lớp", bấm **✎ Sửa đáp án**, dán đáp án video và/hoặc ngữ pháp mới nhất (tự lưu). Đáp án ngữ pháp có thể chỉ ghi một phần, ví dụ `1. goes  2. an`.
@@ -121,7 +122,8 @@ app/stats.py       số liệu trang thống kê so sánh
 app/static/thong-ke.html  trang thống kê so sánh AI
 app/watcher.py     thư mục theo dõi: quét, chấm, chuyển vào da-cham/
 app/speaking.py    tách audio bằng ffmpeg rồi gọi Gemini (phát âm)
-app/grammar.py     chuẩn hoá ảnh (xoay theo EXIF, thu nhỏ) rồi gọi Gemini (khung lỗi)
+app/orient.py      nhận ra ảnh bị xoay ngang / ngược bằng Tesseract (chạy trên máy)
+app/grammar.py     chuẩn hoá ảnh (xoay thẳng, thu nhỏ) rồi gọi Gemini (khung lỗi)
 app/gemini.py      gọi Gemini với đầu ra JSON, tự thử lại khi gặp lỗi 429/503
 app/prompts.py     prompt (sửa file này để đổi cách nhận xét)
 app/static/        giao diện, vẽ khung đỏ trên canvas

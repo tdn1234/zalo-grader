@@ -252,12 +252,13 @@ def _student(s: str | None) -> str | None:
     return None if not s else "" if db.fold(s) == NO_NAME else s
 
 
-async def _grade(kind: str, file: UploadFile, class_id: str, student: str, force: bool) -> dict:
+async def _grade(kind: str, file: UploadFile, class_id: str, student: str, force: bool,
+                 rotate: int | None = None) -> dict:
     data = await _read(file)
     cls = _bad_request(db.get_class_by_name, class_id) if class_id.strip() else None   # class_id = tên lớp
     filename = file.filename or ("video.mp4" if kind == "speaking" else "anh.jpg")
     try:
-        row, cached = await service.grade(kind, data, filename, cls, _student(student), force)
+        row, cached = await service.grade(kind, data, filename, cls, _student(student), force, rotate=rotate)
     except ValueError as e:
         raise HTTPException(400, str(e))
     return _response(row, cached)
@@ -282,8 +283,11 @@ async def grade_speaking(file: UploadFile = File(...), class_id: str = Form(""),
 
 @app.post("/api/grammar")
 async def grade_grammar(file: UploadFile = File(...), class_id: str = Form(""), student: str = Form(""),
-                        force: bool = Form(False)):
-    return await _grade("grammar", file, class_id, student, force)
+                        force: bool = Form(False), rotate: int | None = Form(None)):
+    """rotate: xoay ảnh theo chiều kim đồng hồ bao nhiêu độ (giáo viên chọn); không gửi = app tự nhận ra."""
+    if rotate not in (None, 0, 90, 180, 270):
+        raise HTTPException(400, "Chỉ xoay được 0, 90, 180 hoặc 270 độ.")
+    return await _grade("grammar", file, class_id, student, force, rotate)
 
 
 # ---------- lịch sử ----------
