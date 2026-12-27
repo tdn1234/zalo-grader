@@ -517,6 +517,59 @@ check('ảnh không có lỗi: không có nút "Xem ảnh gốc"', !(await page.
   check('đóng card: giải phóng ảnh', await page.evaluate(u => fetch(u).then(() => false, () => true), url));
 }
 
+// ---- xoay ảnh trước khi chấm ----
+{
+  await page.click('#clear');
+  // chiều gửi lên server mỗi lần chấm, null = app tự nhận ra (Playwright không đọc được form có file nên ghi lại từ fetch của trang)
+  await page.evaluate(() => {
+    window.sentRot = []; window.fetch0 = window.fetch;
+    window.fetch = (u, o) => { if (u === '/api/grammar') sentRot.push(o.body.get('rotate')); return fetch0(u, o); };
+  });
+  const sent = () => page.evaluate(() => sentRot.splice(0).map(String).join());
+  const add = async name => {
+    await page.click('#clear');
+    await page.setInputFiles('#picker', { name: name + '.png', mimeType: 'image/png', buffer: Buffer.concat([await makeImage(false), Buffer.from(name)]) });
+    await page.waitForSelector('#cards .src-rot', { state: 'visible' });
+  };
+  const seen = (w, h) => page.waitForFunction(([w, h]) => { const i = document.querySelector('#cards .src-img img'); return i.complete && i.naturalWidth === w && i.naturalHeight === h; }, [w, h], { timeout: 5000 }).then(() => true, () => false);
+  const finish = () => page.waitForFunction(() => document.querySelector('#cards .card')._state === 'done', null, { timeout: 15000 });
+  const size = () => page.$eval('#cards canvas', c => c.width + 'x' + c.height);
+  const n0 = gradeRequests;
+  await add('xoay-truoc');
+  await page.click('#cards .src-rot');
+  check('xoay trước khi chấm: ảnh xem trước xoay ngay, chưa gửi chấm', await seen(800, 1000) && gradeRequests === n0);
+  await page.screenshot({ path: path.join(process.env.SHOT_DIR || tmp, 'rotate-before.png') });
+  const [tab] = await Promise.all([ctx.waitForEvent('page'), page.click('#cards .src-img')]);
+  await tab.waitForLoadState();
+  check('xoay trước khi chấm: tab mới hiện ảnh đã xoay', await tab.$eval('img', i => i.naturalWidth) === 800);
+  await tab.close();
+  let release; const gate = new Promise(ok => { release = ok; });
+  await page.route('**/api/grammar', async route => { await gate; await route.continue(); });
+  await page.click('#startBtn');
+  await page.waitForFunction(() => document.querySelector('#cards .card')._state === 'grading');
+  check('đang chấm: ẩn nút xoay, vẫn thấy ảnh đã xoay', !(await page.isVisible('#cards .src-rot')) && await seen(800, 1000));
+  release(); await finish();
+  check('xoay trước khi chấm: chấm đúng chiều đã chọn', await sent() === '90' && await size() === '800x1000', await size());
+  await page.unroute('**/api/grammar');
+  await add('xoay-du-vong');
+  for (let i = 0; i < 4; i++) await page.click('#cards .src-rot');
+  const full = await seen(1000, 800);
+  await page.click('#startBtn'); await finish();
+  check('xoay đủ vòng: gửi chiều 0, app không tự xoay nữa', full && await sent() === '0' && await size() === '1000x800', await size());
+  await add('khong-xoay');
+  await page.click('#startBtn'); await finish();
+  check('không bấm xoay: để app tự nhận ra chiều ảnh', await sent() === 'null');
+  await add('xoay-khi-loi');
+  await page.route('**/api/grammar', route => route.fulfill({ status: 502, contentType: 'application/json', body: JSON.stringify({ detail: 'x', retryable: false }) }));
+  await page.click('#startBtn');
+  await page.waitForFunction(() => document.querySelector('#cards .card')._state === 'error');
+  await page.unroute('**/api/grammar');
+  await page.click('#cards .src-rot');
+  await page.click('#cards .retry'); await finish();
+  check('bài lỗi: xoay rồi "Chấm lại" theo chiều mới', await sent() === 'null,90' && await size() === '800x1000', await size());
+  await page.evaluate(() => { window.fetch = fetch0; });
+}
+
 // ---- lưu kết quả vào đáp án của lớp ----
 await page.evaluate(async () => {
   const j = (m, b) => ({ method: m, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) });
@@ -972,7 +1025,20 @@ await page.click('#tabs [data-mode=online]');
 await page.waitForTimeout(300);
 await page.reload();
 await page.waitForFunction(() => classes.length > 0);
-check('tải lại trang khi đang ở tab Online: luôn về Offline', await tabOn() === 'offline' && await page.inputValue('#clsSel') === 'Lop DA');
+check('tải lại trang khi đang ở tab Online: vẫn ở Online, giữ lớp online', await tabOn() === 'online' && await page.inputValue('#clsSel') === 'On UI'
+  && await page.textContent('#clsLbl') === 'Lớp online:');
+await page.click('#tabs [data-mode=lesson]');
+const p2 = await ctx.newPage();
+p2.on('pageerror', e => errors.push('tab moi: ' + e.message));
+await p2.goto(BASE);
+await p2.waitForFunction(() => classes.length > 0);
+check('mở tab Chrome mới: vào tab chọn gần nhất (Buổi học online)', await p2.$eval('#tabs .on', b => b.dataset.mode) === 'lesson'
+  && /Video buổi học/.test(await p2.textContent('#dropVideo')) && await p2.inputValue('#clsSel') === 'On UI');
+await p2.close();
+await page.click('#tabs [data-mode=offline]');
+await page.reload();
+await page.waitForFunction(() => classes.length > 0);
+check('về Offline rồi tải lại: ở Offline, đúng lớp offline', await tabOn() === 'offline' && await page.inputValue('#clsSel') === 'Lop DA');
 
 // ---- trang thống kê: theo lớp, học sinh, tháng, VND + USD ----
 await page.request.put(BASE + '/api/prices/mock', { data: { provider: 'gemini', input_per_m: 1.5, output_per_m: 9 } });

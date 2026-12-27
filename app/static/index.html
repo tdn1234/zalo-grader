@@ -127,7 +127,7 @@
   .ans-box textarea { width:100%; min-height:180px; resize:vertical; margin-top:6px; }
   .waiting { color:#b54708; }
   .src-img { display:inline-block; margin:8px 0; padding:0; border:1px solid var(--line); border-radius:8px; background:#f8fafc; overflow:hidden; cursor:zoom-in; max-width:100%; }
-  .src-img[hidden] { display:none; }
+  .src-img[hidden], .src-row[hidden] { display:none; }
   .src-img img { display:block; height:220px; max-width:100%; object-fit:contain; }
   .src-img .muted { display:block; padding:10px 12px; font-size:13px; }
   .want-ans { margin-top:8px; font-size:14px; font-weight:600; color:#107569; display:inline-flex; align-items:center; gap:6px; cursor:pointer; }
@@ -357,7 +357,7 @@ const queue = [];
 let running = 0, total = 0, done = 0;
 let sessionTokens = { input: 0, output: 0, thinking: 0, total: 0 };
 // Tab offline / online / lesson (buổi học dài): mọi tính năng dùng chung. Offline và online khác danh sách lớp + học sinh;
-// lesson dùng chung lớp, học sinh, đáp án với online, chỉ khác cách chấm video. Mở trang luôn là Offline.
+// lesson dùng chung lớp, học sinh, đáp án với online, chỉ khác cách chấm video. Mở trang vào tab chọn gần nhất (localStorage "mode").
 let mode = 'offline';
 const classType = () => mode === 'offline' ? 'offline' : 'online';
 let allClasses = [], classes = [];   // classes = các lớp của tab đang mở
@@ -371,7 +371,8 @@ const LS = {
   get(k, d) { try { return localStorage.getItem(k) ?? d; } catch { return d; } },
   set(k, v) { try { localStorage.setItem(k, v); } catch {} },
 };
-let lastClass = LS.get('lastClass', '');
+if (['online', 'lesson'].includes(LS.get('mode', ''))) mode = LS.get('mode', '');
+let lastClass = LS.get(lastClassKey(), '');
 
 // ---------- tiện ích ----------
 // Lỗi ném ra có .retryable = lỗi tạm thời (mất mạng, AI bận, hết lượt theo phút), thử lại có thể được
@@ -494,6 +495,15 @@ function renderHistoryClasses() {
   if (h.selectedIndex < 0) h.value = '';
 }
 
+// Nút tab + chữ trên trang theo mode
+function showMode() {
+  $$('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.mode === mode));
+  $('#clsLbl').textContent = classType() === 'online' ? 'Lớp online:' : 'Lớp:';
+  $('#dropVideo').textContent = mode === 'lesson' ? 'Video buổi học (tối đa 40 phút) → chỉ chấm phát âm của học sinh, luôn dùng Gemini' : 'Video, audio → chấm phát âm';
+  $('#clsNew').placeholder = classType() === 'online' ? 'Tên lớp online mới, ví dụ on1' : 'Tên lớp mới, ví dụ k8.1';
+}
+showMode();
+
 // Đổi tab: xoá bài đang có trên màn hình để không ghi nhầm học sinh / lớp của tab kia (kết quả đã chấm vẫn ở lịch sử)
 function switchMode(next) {
   if (next === mode) return;
@@ -505,10 +515,8 @@ function switchMode(next) {
   $('#clear').click();
   const before = classType();
   mode = next; stuDirty = false; clsError('');
-  $$('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.mode === mode));
-  $('#clsLbl').textContent = classType() === 'online' ? 'Lớp online:' : 'Lớp:';
-  $('#dropVideo').textContent = mode === 'lesson' ? 'Video buổi học (tối đa 40 phút) → chỉ chấm phát âm của học sinh, luôn dùng Gemini' : 'Video, audio → chấm phát âm';
-  $('#clsNew').placeholder = classType() === 'online' ? 'Tên lớp online mới, ví dụ on1' : 'Tên lớp mới, ví dụ k8.1';
+  LS.set('mode', mode);
+  showMode();
   if (classType() === before) { updateTitle(); renderClsMgr(); return; }   // online <-> buổi học: cùng danh sách, giữ lớp + học sinh đang chọn
   $('#stuInp').value = ''; $('#stuInp')._acPicked = undefined;
   classes = allClasses.filter(c => c.type === classType());
@@ -669,7 +677,7 @@ function gradingStatus() {
 function setState(card, state) {
   card._state = state;
   if (card._source === 'upload' && ['queued', 'grading'].includes(state)) turnCards.add(card);
-  const src = $('.src-img', card); if (src) src.hidden = state === 'done';   // chấm xong đã có ảnh kết quả
+  card._syncSrc?.();
   updateTitle(); updateCopyAll();
 }
 
@@ -1269,14 +1277,43 @@ async function grade(job) {
 // Ảnh vừa thả: xem được ngay khi chờ chấm / đang chấm (nằm ngoài .body nên không bị xoá khi trạng thái đổi), bấm để mở tab mới.
 // Lấy thẳng từ file trên máy, không gọi AI. Chrome không mở được HEIC thì nhờ server đổi sang JPEG.
 let srcSeq = 0;
+async function rotatedBlob(file, deg) {
+  const bm = await createImageBitmap(file);   // đã xoay theo EXIF, giống ảnh server dùng để chấm
+  const k = Math.min(1, 2400 / Math.max(bm.width, bm.height)), w = bm.width * k, h = bm.height * k, side = deg % 180;
+  const cv = document.createElement('canvas');
+  cv.width = side ? h : w; cv.height = side ? w : h;
+  const cx = cv.getContext('2d');
+  cx.translate(cv.width / 2, cv.height / 2); cx.rotate(deg * Math.PI / 180); cx.drawImage(bm, -w / 2, -h / 2, w, h);
+  bm.close();
+  return new Promise((ok, no) => cv.toBlob(b => b ? ok(b) : no(new Error('toBlob')), 'image/jpeg', .92));
+}
 function sourcePreview(card) {
   const btn = document.createElement('button'), tabName = 'anh-goc-tai-len-' + (++srcSeq);
   btn.type = 'button'; btn.className = 'src-img'; btn.title = 'Bấm để xem ảnh gốc lớn trong tab mới';
   const img = document.createElement('img');
   img.alt = 'Ảnh gốc';
   btn.append(img);
-  $('.meta', card).after(btn);
+  // Xoay trước khi chấm: chỉ đổi card._rotate và ảnh xem trước, server xoay thật lúc chấm. Chưa bấm (_rotate rỗng) thì app tự nhận ra chiều.
+  const row = document.createElement('div');
+  row.className = 'row src-row'; row.hidden = true;
+  row.innerHTML = '<button type="button" class="src-rot" title="Ảnh bị ngang hoặc ngược: bấm tới khi thẳng. Đã bấm thì chấm đúng theo chiều đang thấy, app không tự xoay nữa">↻ Xoay ảnh</button>';
+  $('.meta', card).after(btn, row);
+  let base = card._file, ready = false, shown = 0;   // base: ảnh chưa xoay; shown: số độ của ảnh đang hiện
   const show = blob => { if (card._srcUrl) URL.revokeObjectURL(card._srcUrl); img.src = card._srcUrl = URL.createObjectURL(blob); };
+  const draw = async () => {
+    const deg = shown = card._rotate || 0;
+    try {
+      const blob = deg ? await rotatedBlob(base, deg) : base;
+      if (deg === shown && !card._srcClosed) show(blob);   // bấm nhanh nhiều lần: chỉ hiện chiều cuối
+    } catch (e) { console.warn('Không xoay được ảnh xem trước', e); toast('Không xoay được ảnh xem trước'); }
+  };
+  card._syncSrc = () => {
+    btn.hidden = card._state === 'done';   // chấm xong đã có ảnh kết quả
+    row.hidden = !ready || !['waiting', 'error'].includes(card._state);
+    if (ready && !btn.hidden && shown !== (card._rotate || 0)) draw();   // vừa chọn chiều khác ở ảnh kết quả
+  };
+  img.onload = () => { if (!ready) { ready = true; card._syncSrc(); } };
+  $('.src-rot', row).onclick = () => { card._rotate = ((card._rotate || 0) + 90) % 360; draw(); };
   const fail = () => { btn.disabled = true; btn.innerHTML = '<span class="muted">Không xem trước được ảnh này</span>'; };
   img.onerror = async () => {
     img.onerror = fail;
@@ -1288,6 +1325,7 @@ function sourcePreview(card) {
       const blob = await (await fetch(image)).blob();
       if (card._srcClosed) return;
       $('.muted', btn).remove(); img.hidden = false; btn.disabled = false;
+      base = blob;
       show(blob);
     } catch { fail(); }
   };

@@ -3,6 +3,15 @@
 Cách đánh số: `MAJOR.MINOR.PATCH`. Thêm tính năng thì tăng số giữa (1.1.0), chỉ sửa lỗi thì tăng số cuối (1.0.1).
 Mỗi lần lên bản: sửa file `VERSION` và thêm mục mới **lên đầu** file này. App hiện số version ở đầu trang, bấm vào để xem file này.
 
+## 1.19.0 (27/12/2026)
+
+- **Xoay ảnh trước khi chấm**: dưới ảnh đang chờ chấm có nút **↻ Xoay ảnh**, mỗi lần bấm xoay 90 độ, không tốn lượt AI. Bấm "▶ Bắt đầu chấm" thì chấm đúng theo chiều đang thấy.
+- Không bấm xoay thì app vẫn tự nhận ra ảnh ngang hoặc ngược như trước.
+
+## 1.18.0 (27/12/2026)
+
+- **Nhớ tab đã chọn**: tải lại trang, mở app ở tab Chrome mới hoặc mở lại app đều vào tab chọn gần nhất (Offline, Online hoặc Buổi học online), kèm lớp chọn gần nhất của tab đó. Trước đây luôn về Offline.
+
 ## 1.17.0 (27/12/2026)
 
 - **Lớp Offline và lớp Online được đặt cùng tên**, ví dụ cả hai tab đều có k6.1. Học sinh, đáp án, lịch sử và thống kê của hai lớp tách riêng.
