@@ -691,6 +691,47 @@ await titleIs('checking'); await titleIs('done');
 check('đã tắt thì không kêu', await sounds() === '');
 await page.click('#sndBtn');
 check('bật lại: kêu thử một tiếng', /🔔/.test(await page.textContent('#sndBtn')) && await sounds() === 'done');
+// ---- thông báo của trình duyệt (thay Notification bằng bản ghi lại) ----
+await page.evaluate(() => {
+  window.notes = []; window.away = true;
+  document.hasFocus = () => !away;
+  window.Notification = class {
+    static permission = 'default';
+    static async requestPermission() { return Notification.permission = window.nextPerm; }
+    constructor(title, o) { this.title = title; Object.assign(this, o); notes.push(this); }
+    close() { this.closed = true; }
+  };
+  updateNotifyBtn();
+});
+const notes = () => page.evaluate(() => notes.splice(0).map(n => n.title + ' | ' + n.body).join(' // '));
+const regrade = async () => { await page.evaluate(() => document.querySelectorAll('#cards .retry').forEach(b => b.click())); await titleIs('done'); };
+await regrade();
+check('thông báo: mặc định tắt', /tắt/.test(await page.textContent('#ntfBtn')) && await notes() === '');
+await page.evaluate(() => { nextPerm = 'denied'; });
+await page.click('#ntfBtn');
+await page.waitForFunction(() => /bị chặn/.test(document.querySelector('#ntfBtn').textContent));
+check('thông báo: bị chặn thì chỉ cách mở lại', /Cho phép/.test(await page.textContent('#toast')) && await notes() === '');
+await page.evaluate(() => { Notification.permission = 'default'; nextPerm = 'granted'; });
+await page.click('#ntfBtn');
+await page.waitForFunction(() => /bật/.test(document.querySelector('#ntfBtn').textContent));
+check('thông báo: cho phép rồi thì hiện thử', /^Đã bật thông báo/.test(await notes()));
+await regrade();
+const nt1 = await notes();
+check('thông báo: 3 bài chỉ hiện 1 lần, có tên + lớp', nt1 === '✓ Bin · Lop DA: đã chấm xong | 3 bài: 3 ảnh có lỗi', nt1);
+await page.evaluate(() => { away = false; });
+await regrade();
+check('thông báo: đang mở chính tab đó thì không hiện', await notes() === '');
+await page.evaluate(() => { away = true; });
+await page.route('**/api/grammar', route => route.fulfill({ status: 502, contentType: 'application/json', body: JSON.stringify({ detail: 'x', retryable: false }) }));
+await page.click('#cards .card:first-child .retry');
+await titleIs('error');
+const nt2 = await notes();
+check('thông báo: có bài lỗi', nt2 === '⚠ Bin · Lop DA: có bài bị lỗi | 1 bài lỗi', nt2);
+await page.unroute('**/api/grammar');
+await regrade();
+await page.evaluate(() => { window.gone = notes.at(-1); window.focus = () => { window.focused = true; }; gone.onclick(); });
+check('thông báo: bấm vào thì mở tab, đóng thông báo', await page.evaluate(() => focused && gone.closed));
+await notes(); await sounds();
 await page.evaluate(() => realPlay('done'));
 check('phát tiếng thật không lỗi', await page.evaluate(() => audioCtx?.state) === 'running');
 check('nút ở đầu và cuối trang ghi đúng số ảnh', await copyBtns() === '📋 Copy tất cả ảnh có lỗi (3 ảnh)|📋 Copy tất cả ảnh có lỗi (3 ảnh)'
@@ -781,7 +822,7 @@ await page.fill('#cards .card:last-child .msg', '');
 check('xoá hết nhận xét: ẩn ô Chọn, không tính', await page.$eval('#cards .card:last-child .pick', p => p.hidden) && /\(1 bài\)/.test(await msgBtns()), await msgBtns());
 const bar = await page.$eval('.toolbar', t => ({ over: t.scrollWidth - t.clientWidth, h: t.offsetHeight }));
 check('thanh nút không tràn ngang, không bị kéo cao', bar.over <= 0 && bar.h < 130, JSON.stringify(bar));
-await sounds();   // bỏ âm báo của đoạn trên
+await sounds(); await notes();   // bỏ âm báo, thông báo của đoạn trên
 await page.evaluate(() => window.scrollTo(0, 0));
 await page.screenshot({ path: path.join(process.env.SHOT_DIR || tmp, 'copy-all.png') });
 await page.fill('#stuInp', 'Không tên');
@@ -802,6 +843,8 @@ check('thư mục: bài lỗi -> 🔴', /^error\|/.test(await pollAs(ibItem('err
 check('thư mục: đang chấm -> 🟡', /^checking\|/.test(await pollAs(ibItem('grading', 't3'))), await tab());
 check('thư mục: chấm xong -> 🔵', /^done\|/.test(await pollAs(ibItem('graded', 't4'))), await tab());
 const s5 = await sounds();
+const nt3 = await notes();
+check('thông báo thư mục: lỗi rồi xong', nt3 === '⚠ Thư mục theo dõi: có bài bị lỗi | 1 bài lỗi // ✓ Thư mục theo dõi: đã chấm xong | Xong 1 bài', nt3);
 check('âm báo thư mục: lỗi rồi xong', s5 === 'error,done', s5);
 await page.click('#ibCards .done-btn');
 await page.waitForFunction(() => !document.querySelector('#ibCards .card'));
@@ -811,6 +854,9 @@ const s6 = await sounds();
 check('âm báo thư mục: bài xong giữa 2 lần hỏi vẫn kêu', s6 === 'done', s6);
 await pollAs(ibItem('graded', 't4b', { id: 9002 }));
 check('âm báo thư mục: bài đã báo thì không kêu lại', await sounds() === '');
+await notes();
+await pollAs(ibItem('graded', 't4b', { id: 9002 }));
+check('thông báo thư mục: bài đã báo thì không hiện lại', await notes() === '');
 await pollAs();
 await page.evaluate(() => { ibBefore = null; });
 check('thư mục: bài đã xong từ trước khi mở trang không tính', !/^\w+\|/.test(await pollAs(ibItem('graded', 't5'))) && !!(await page.$('#ibCards .card')), await tab());

@@ -3,6 +3,12 @@
 Cách đánh số: `MAJOR.MINOR.PATCH`. Thêm tính năng thì tăng số giữa (1.1.0), chỉ sửa lỗi thì tăng số cuối (1.0.1).
 Mỗi lần lên bản: sửa file `VERSION` và thêm mục mới **lên đầu** file này. App hiện số version ở đầu trang, bấm vào để xem file này.
 
+## 1.16.0 (27/12/2026)
+
+- **Thông báo khi chấm xong một học sinh**: khi mọi bài đã bấm chấm trong tab đều xong mà bạn đang ở tab hoặc cửa sổ khác, máy hiện một thông báo có tên học sinh, lớp và số bài. Bấm vào thông báo để mở đúng tab đó. Có bài lỗi thì thông báo ghi rõ.
+- **Cần bật một lần**: bấm nút **💬 Thông báo** ở đầu trang rồi chọn **Cho phép** khi Chrome hỏi.
+- Bài từ thư mục theo dõi có thông báo riêng. Chế độ Không làm phiền của máy sẽ ẩn thông báo.
+
 ## 1.15.1 (27/12/2026)
 
 - **Sửa lỗi đồng bộ Google Drive báo "Invalid Credentials"**: xảy ra khi đồng hồ máy chạy nhanh lúc mới mở máy, thường gặp ở máy cài song song Windows và Ubuntu. App giờ tự xin khoá mới rồi thử lại, không cần đăng nhập lại.

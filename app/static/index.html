@@ -237,6 +237,7 @@
     <a href="/thong-ke.html" class="day-cost" id="dayCost" hidden></a></span>
   <span class="status" id="status"></span>
   <button id="sndBtn" class="mdl-btn"></button>
+  <button id="ntfBtn" class="mdl-btn"></button>
   <button id="mdlBtn" class="mdl-btn" title="Trạng thái xoay vòng model Gemini">Model…</button>
   <div class="mdl-pop" id="mdlPop" hidden></div>
 </header>
@@ -540,6 +541,7 @@ function fillAnswerPanel() {
 const BASE_TITLE = document.title;
 const STATUS_COLOR = { checking: '#f5b800', error: '#e5252a', done: '#1d6fe8', '': '#c4c9d1' };
 function updateFavicon() {
+  notifyUploads();
   const s = gradingStatus(), el = $('#favicon');
   if (s === 'checking') soundDue = true;
   else if (soundDue) { soundDue = false; if (s && soundOn()) playSound(s); }   // cả lượt chấm chỉ kêu 1 lần
@@ -582,10 +584,69 @@ function updateSoundBtn() {
 $('#sndBtn').onclick = () => { LS.set('sound', soundOn() ? '0' : '1'); updateSoundBtn(); if (soundOn()) playSound('done'); };
 updateSoundBtn();
 
-function updateTitle() {
+// ---------- thông báo của trình duyệt khi chấm xong (chỉ khi giáo viên đang ở tab hoặc cửa sổ khác) ----------
+// Bài kéo thả và thư mục theo dõi báo riêng, để thư mục đang chấm không làm chậm thông báo của học sinh trong tab này.
+const NTF_OK = 'Notification' in window && window.isSecureContext;
+const TAB_ID = Math.random().toString(36).slice(2);   // mỗi tab một thông báo, lượt sau thay lượt trước
+const notifyOn = () => NTF_OK && Notification.permission === 'granted' && LS.get('notify', '0') === '1';
+const turnCards = new Set();   // card kéo thả đã chấm trong lượt này, chưa báo
+let turnAns = false;           // lượt này có AI đọc đáp án
+let lastNtf = null;
+function showNotice(title, body, tag, force = false) {
+  if (!notifyOn() || (!force && !document.hidden && document.hasFocus())) return;
+  try {
+    const n = lastNtf = new Notification(title, { body, tag, silent: true });   // tiếng đã có âm báo của trang
+    n.onclick = () => { window.focus(); n.close(); };
+  } catch (e) { console.warn('Không hiện được thông báo', e); }
+}
+function notifyUploads() {
+  if (ansReading > 0) turnAns = true;
+  const cards = uploadCards();
+  if (ansReading > 0 || cards.some(c => ['queued', 'grading', 'retrying'].includes(c._state))) return;
+  const done = [...turnCards].filter(c => c.isConnected && c._state === 'done'), ans = turnAns;
+  const failed = [...turnCards].some(c => c.isConnected && c._state === 'error') ? cards.filter(c => c._state === 'error').length : 0;
+  turnCards.clear(); turnAns = false;
+  if (!done.length && !failed && !ans) return;
+  const who = whoLabel() || 'Bài kéo thả', tag = 'cham-' + TAB_ID + '-' + Date.now();
+  if (failed) return replaceNotice(`⚠ ${who}: có bài bị lỗi`, (done.length ? `Xong ${done.length} bài, ` : '') + `${failed} bài lỗi`, tag);
+  if (!done.length) return replaceNotice(`✓ ${who}: AI đọc đáp án xong`, 'Mở tab để xem và lưu đáp án.', tag);
+  const n = f => done.filter(f).length, parts = [
+    [n(c => c._kind === 'grammar' && c._errCount > 0), 'ảnh có lỗi'], [n(c => c._kind === 'grammar' && !c._errCount), 'ảnh không lỗi'],
+    [n(c => c._kind === 'speaking'), 'video'], [n(c => c._kind === 'lesson'), 'buổi học'],
+  ].filter(p => p[0]).map(p => p.join(' '));
+  replaceNotice(`✓ ${who}: đã chấm xong`, `${done.length} bài: ${parts.join(', ')}`, tag);
+}
+// Đóng thông báo cũ của tab này rồi hiện cái mới: dùng lại tag cũ thì có hệ điều hành chỉ thay chữ, không bật lên lại
+function replaceNotice(title, body, tag) { lastNtf?.close(); showNotice(title, body, tag); }
+window.addEventListener('focus', () => { lastNtf?.close(); lastNtf = null; });
+
+function updateNotifyBtn() {
+  const b = $('#ntfBtn'), blocked = NTF_OK && Notification.permission === 'denied';
+  b.hidden = !NTF_OK;
+  b.textContent = blocked ? '💬 Thông báo: bị chặn' : notifyOn() ? '💬 Thông báo: bật' : '💬 Thông báo: tắt';
+  b.title = blocked ? 'Chrome đang chặn thông báo của trang này. Bấm để xem cách mở lại'
+    : notifyOn() ? 'Hiện thông báo khi chấm xong mà bạn đang ở tab hoặc cửa sổ khác. Bấm để tắt' : 'Bấm để hiện thông báo khi chấm xong mà bạn đang ở tab hoặc cửa sổ khác';
+}
+$('#ntfBtn').onclick = async () => {
+  if (notifyOn()) { LS.set('notify', '0'); updateNotifyBtn(); return; }
+  if (Notification.permission === 'default') await Notification.requestPermission();
+  if (Notification.permission === 'granted') {
+    LS.set('notify', '1');
+    showNotice('Đã bật thông báo', 'Chấm xong bài sẽ hiện ở đây khi bạn đang ở tab hoặc cửa sổ khác.', 'bat-' + TAB_ID, true);
+  } else if (Notification.permission === 'denied') toast('Chrome đang chặn thông báo. Bấm biểu tượng bên trái địa chỉ trang → Thông báo → Cho phép, rồi tải lại trang.', 8000);
+  updateNotifyBtn();
+};
+updateNotifyBtn();
+document.addEventListener('visibilitychange', () => { if (!document.hidden) updateNotifyBtn(); });   // có thể vừa bật / tắt ở tab khác
+
+// "Bin · k1.1": học sinh + lớp ở thanh trên; chưa chọn học sinh thì rỗng
+function whoLabel() {
   const s = $('#stuInp').value.trim();
-  let who = s ? [isNoName(s) ? '' : s, curClass()?.name].filter(Boolean).join(' · ') : '';
-  if (who && mode !== 'offline') who += mode === 'lesson' ? ' (buổi học)' : ' (online)';
+  const who = s ? [isNoName(s) ? '' : s, curClass()?.name].filter(Boolean).join(' · ') : '';
+  return who && mode !== 'offline' ? who + (mode === 'lesson' ? ' (buổi học)' : ' (online)') : who;
+}
+function updateTitle() {
+  const who = whoLabel();
   document.title = who ? `${who} – ${BASE_TITLE}` : BASE_TITLE;
   updateFavicon();
 }
@@ -599,6 +660,7 @@ function gradingStatus() {
 }
 function setState(card, state) {
   card._state = state;
+  if (card._source === 'upload' && ['queued', 'grading'].includes(state)) turnCards.add(card);
   const src = $('.src-img', card); if (src) src.hidden = state === 'done';   // chấm xong đã có ảnh kết quả
   updateTitle(); updateCopyAll();
 }
@@ -1173,6 +1235,7 @@ async function grade(job) {
   if (card._rotate != null) fd.append('rotate', card._rotate);   // giáo viên đã chọn chiều ảnh
   try {
     const data = await api(`/api/${card._kind}`, { method: 'POST', body: fd });
+    card._errCount = data.corrections?.length || 0;
     showResult(card, data);
     setState(card, 'done');
     if ($('#history').open) loadHistory();
@@ -2038,6 +2101,7 @@ let ibRunning = false, ibBusy = false, ibOldSig = '', ibErrSig = '';
 let ibChecking = false, ibFailed = false;   // cho tiêu đề trang
 let ibBefore = null;   // bài đã xong / đã lỗi từ trước khi mở trang: không tính vào tiêu đề
 const ibHeard = new Set();   // bài lỗi đã báo bằng âm thanh
+let ibNewDone = [], ibNewErr = [];   // bài thư mục vừa xong / vừa lỗi, chưa hiện thông báo
 const ibKey = i => `${i.id}:${i.status}:${i.updated_at}`;
 const baseName = p => p.split('/').pop();
 
@@ -2110,14 +2174,19 @@ async function pollInbox() {
         inboxId: it.id, note: inboxNote(it) });
       $('#ibCards').prepend(card);
       showResult(card, r);
-      if (!ibBefore.has(ibKey(it))) { card._state = 'done'; soundDue = true; }   // bài chấm nhanh có thể xong giữa 2 lần hỏi
+      if (!ibBefore.has(ibKey(it))) { card._state = 'done'; soundDue = true; ibNewDone.push(ibKey(it)); }   // bài chấm nhanh có thể xong giữa 2 lần hỏi
       ibShown.set(it.id, card);
       if ($('#history').open) loadHistory();
     } catch (e) { ibShown.delete(it.id); }
   }
-  for (const k of errs.map(ibKey)) if (!ibBefore.has(k) && !ibHeard.has(k)) { ibHeard.add(k); soundDue = true; }
+  for (const k of errs.map(ibKey)) if (!ibBefore.has(k) && !ibHeard.has(k)) { ibHeard.add(k); soundDue = true; ibNewErr.push(k); }
   ibChecking = checking; ibFailed = failedNow;
   updateTitle();   // sau khi card đã hiện, để không nháy tiêu đề
+  if (!checking && (ibNewDone.length || ibNewErr.length)) {
+    const ok = ibNewDone.length, bad = ibNewErr.length, tag = 'thu-muc-' + [...ibNewDone, ...ibNewErr].sort().join();   // nhiều tab cùng báo: trùng tag nên chỉ hiện một
+    ibNewDone = []; ibNewErr = [];
+    showNotice(bad ? '⚠ Thư mục theo dõi: có bài bị lỗi' : '✓ Thư mục theo dõi: đã chấm xong', [ok && `Xong ${ok} bài`, bad && `${bad} bài lỗi`].filter(Boolean).join(', '), tag);
+  }
 }
 
 $('#ibToggle').onclick = () => inboxAction(ibRunning ? '/api/inbox/stop' : '/api/inbox/start');
