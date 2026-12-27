@@ -756,7 +756,16 @@ await page.evaluate(() => {
   };
   updateNotifyBtn();
 });
-const notes = () => page.evaluate(() => notes.splice(0).map(n => n.title + ' | ' + n.body).join(' // '));
+// lấy các thông báo đã hiện, đóng từng cái để cái đang xếp hàng hiện tiếp
+const notes = async () => {
+  const all = [];
+  for (;;) {
+    await page.waitForTimeout(200);
+    const got = await page.evaluate(() => notes.splice(0).map(n => { n.onclose?.(); return n.title + ' | ' + n.body; }));
+    if (!got.length) return all.join(' // ');
+    all.push(...got);
+  }
+};
 const regrade = async () => { await page.evaluate(() => document.querySelectorAll('#cards .retry').forEach(b => b.click())); await titleIs('done'); };
 await regrade();
 check('thông báo: mặc định tắt', /tắt/.test(await page.textContent('#ntfBtn')) && await notes() === '');
@@ -782,6 +791,11 @@ const nt2 = await notes();
 check('thông báo: có bài lỗi', nt2 === '⚠ Bin · Lop DA: có bài bị lỗi | 1 bài lỗi', nt2);
 await page.unroute('**/api/grammar');
 await regrade();
+await page.waitForTimeout(200);
+const shownNow = () => page.evaluate(() => { const n = notes.at(-1); return n.requireInteraction && !n.closed; });
+const early = await shownNow(); await page.waitForTimeout(12500); const late = await shownNow(); await page.waitForTimeout(3500);
+check('thông báo: giữ 15 giây rồi tự ẩn', early && late && !(await shownNow()));
+await regrade(); await page.waitForTimeout(200);
 await page.evaluate(() => { window.gone = notes.at(-1); window.focus = () => { window.focused = true; }; gone.onclick(); });
 check('thông báo: bấm vào thì mở tab, đóng thông báo', await page.evaluate(() => focused && gone.closed));
 await notes(); await sounds();

@@ -3,6 +3,11 @@
 Cách đánh số: `MAJOR.MINOR.PATCH`. Thêm tính năng thì tăng số giữa (1.1.0), chỉ sửa lỗi thì tăng số cuối (1.0.1).
 Mỗi lần lên bản: sửa file `VERSION` và thêm mục mới **lên đầu** file này. App hiện số version ở đầu trang, bấm vào để xem file này.
 
+## 1.20.0 (27/12/2026)
+
+- **Thông báo chấm xong hiện 15 giây** rồi tự ẩn (trước đây Ubuntu ẩn sau khoảng 4 giây). Bấm vào thông báo hoặc quay lại cửa sổ đó thì ẩn ngay.
+- Nhiều tab chấm xong gần nhau thì thông báo hiện lần lượt, mỗi cái đủ 15 giây.
+
 ## 1.19.0 (27/12/2026)
 
 - **Xoay ảnh trước khi chấm**: dưới ảnh đang chờ chấm có nút **↻ Xoay ảnh**, mỗi lần bấm xoay 90 độ, không tốn lượt AI. Bấm "▶ Bắt đầu chấm" thì chấm đúng theo chiều đang thấy.
