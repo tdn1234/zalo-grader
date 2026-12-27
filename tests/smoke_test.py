@@ -662,6 +662,47 @@ def test_model_rotation():
         gemini._state.clear()
 
 
+def test_day_quota_survives_restart():
+    import json as _j
+    import time as _t
+
+    from app import db, gemini
+    real = gemini._call_model, gemini.MODELS, gemini.time.sleep, os.environ.get("GEMINI_API_KEY")
+    gemini.MODELS = ["r-a", "r-b", "r-c"]
+
+    def restart():
+        gemini._state.clear()
+        gemini.load_state()
+        return {m["model"]: m["status"] for m in gemini.models_status()["models"]}
+
+    try:
+        os.environ["GEMINI_API_KEY"] = "key-1"
+        g, Out, calls = _rotation_env({"r-a": ["day"], "r-b": ["minute"], "r-c": [None]})
+        g.generate_json(["x"], Out, "sys")
+        assert restart() == {"r-a": "day", "r-b": "ready", "r-c": "ready"}   # chỉ nhớ hết lượt ngày
+        g, Out, calls = _rotation_env({"r-b": [None]})
+        g.load_state()
+        g.generate_json(["x"], Out, "sys")
+        assert calls == ["r-b"]                       # không gọi lại model đã hết lượt
+        assert "key-1" not in db.get_setting(g.DAY_STATE)
+        os.environ["GEMINI_API_KEY"] = "key-2"        # đổi key: hạn mức khác, thử lại từ đầu
+        assert restart()["r-a"] == "ready"
+        os.environ["GEMINI_API_KEY"] = "key-1"
+        assert restart()["r-a"] == "day"
+        saved = _j.loads(db.get_setting(g.DAY_STATE))
+        saved["r-a"]["until"] = _t.time() - 1         # Google đã đặt lại hạn mức trong lúc app tắt
+        db.set_setting(g.DAY_STATE, _j.dumps(saved))
+        assert restart()["r-a"] == "ready"
+        for bad in ("{hỏng", "[]", '{"r-a": 1}'):      # dữ liệu hỏng: bỏ qua, app vẫn chạy
+            db.set_setting(g.DAY_STATE, bad)
+            assert restart()["r-a"] == "ready"
+    finally:
+        gemini._call_model, gemini.MODELS, gemini.time.sleep = real[:3]
+        os.environ.pop("GEMINI_API_KEY") if real[3] is None else os.environ.update(GEMINI_API_KEY=real[3])
+        db.set_setting(gemini.DAY_STATE, "{}")
+        gemini._state.clear()
+
+
 def test_paid_fallback():
     from app import db, gemini, service
 

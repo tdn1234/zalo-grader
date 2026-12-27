@@ -3,6 +3,11 @@
 Cách đánh số: `MAJOR.MINOR.PATCH`. Thêm tính năng thì tăng số giữa (1.1.0), chỉ sửa lỗi thì tăng số cuối (1.0.1).
 Mỗi lần lên bản: sửa file `VERSION` và thêm mục mới **lên đầu** file này. App hiện số version ở đầu trang, bấm vào để xem file này.
 
+## 1.20.1 (27/12/2026)
+
+- **Sửa trạng thái model sai sau khi khởi động lại app**: app nhớ model nào đã hết lượt hôm nay, không còn hiện "Sẵn sàng" rồi chấm mới báo hết lượt. Bài đầu tiên cũng không phải thử lại các model đã hết lượt.
+- Model chưa chấm được bài nào hôm nay ghi **"Chưa dùng hôm nay"** thay cho "Sẵn sàng", vì Google chỉ báo hết lượt khi gọi thử.
+
 ## 1.20.0 (27/12/2026)
 
 - **Thông báo chấm xong hiện 15 giây** rồi tự ẩn (trước đây Ubuntu ẩn sau khoảng 4 giây). Bấm vào thông báo hoặc quay lại cửa sổ đó thì ẩn ngay.

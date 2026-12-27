@@ -41,6 +41,7 @@ async def _purge_loop():
 @asynccontextmanager
 async def lifespan(_app):
     db.inbox_reset_grading()  # bài đang chấm dở lúc app bị tắt -> quay lại hàng chờ
+    gemini.load_state()       # nhớ lại model đã hết lượt hôm nay
     tasks = [asyncio.create_task(_purge_loop()), asyncio.create_task(drive_sync.run_loop())]
     yield
     for t in tasks:

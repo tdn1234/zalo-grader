@@ -2297,12 +2297,13 @@ async function loadModels() {
   try { s = await api('/api/models'); } catch { return; }
   mdlState = s; renderPaidBanner();
   const ready = s.models.filter(m => m.status === 'ready').length;
+  const sure = s.models.filter(m => m.status === 'ready' && m.ok_today).length;   // đã chấm được hôm nay; còn lại chưa biết còn lượt không
   const btn = $('#mdlBtn');
   const first = s.models.find(m => m.status === 'ready');
   const ali = s.provider === 'alibaba';
   const vids = s.video_models || [];   // chọn "Video: Alibaba · Ảnh: Gemini"
   const vidBad = vids.length > 0 && !vids.some(m => m.status === 'ready');
-  btn.textContent = s.mock ? `Model: giả lập${ali ? ' (Alibaba)' : ''} ▾` : ready ? `Model: ${first.model} · ${ready}/${s.models.length} sẵn sàng ▾`
+  btn.textContent = s.mock ? `Model: giả lập${ali ? ' (Alibaba)' : ''} ▾` : ready ? `Model: ${first.model} · ${sure ? `${sure}/${s.models.length} sẵn sàng` : 'chưa dùng hôm nay'} ▾`
     : s.paid?.enabled && s.paid.used_today < s.paid.limit ? 'Hết lượt miễn phí · đang dùng key trả phí ▾' : 'Hết lượt tất cả model ▾';
   const paidNow = s.paid?.first && s.paid.used_today < s.paid.limit && s.paid.models.find(m => m.status === 'ready');
   if (paidNow && !s.mock) btn.textContent = `Model: ${paidNow.model} · trả phí ▾`;
@@ -2310,7 +2311,7 @@ async function loadModels() {
   btn.classList.toggle('bad', !s.mock && !ready && !paidNow);
   btn.classList.toggle('warn', !s.mock && !paidNow && ready > 0 && (ready < s.models.length || vidBad));
   const label = m => ({
-    ready: '<span class="ready">Sẵn sàng</span>',
+    ready: m.ok_today ? '<span class="ready">Sẵn sàng</span>' : '<span class="muted" title="Google chỉ báo hết lượt khi gọi thử, nên chưa biết model còn lượt hay không">Chưa dùng hôm nay</span>',
     minute: `<span class="wait">Hết lượt theo phút, đến ${hhmm(m.until)}</span>`,
     day: `<span class="wait">Hết lượt hôm nay, có lại lúc ${hhmm(m.until)}</span>`,
     server: `<span class="wait">Server bận, thử lại lúc ${hhmm(m.until)}</span>`,

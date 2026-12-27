@@ -4,6 +4,7 @@ Gói miễn phí tính hạn mức riêng cho từng model: model này hết lư
 trong GEMINI_MODELS. Hết lượt theo ngày -> bỏ qua model đến khi Google đặt lại hạn mức (nửa đêm giờ
 Thái Bình Dương); hết lượt theo phút -> bỏ qua ~60 giây; model không dùng được -> bỏ qua đến khi khởi động lại.
 """
+import hashlib
 import json
 import logging
 import os
@@ -168,6 +169,35 @@ def _available(model: str, now: float) -> bool:
 def _mark(model: str, status: str, until: float, error: str) -> None:
     with _lock:
         _state[model] = {"status": status, "until": until, "error": error[:300]}
+        if status == "day":
+            _save_day_state()
+
+
+DAY_STATE = "gemini_day_state"  # bảng settings: model hết lượt ngày, để khởi động lại app không quên (không đồng bộ lên Drive)
+
+
+def _key_id(model: str) -> str:
+    """Dấu nhận biết API key (không phải key): đổi key thì hạn mức khác, bỏ trạng thái cũ."""
+    key = PAID_KEY if model.endswith(PAID_TAG) else os.getenv("GEMINI_API_KEY", "").strip()
+    return hashlib.sha256(key.encode()).hexdigest()[:12]
+
+
+def _save_day_state() -> None:
+    now = time.time()
+    db.set_setting(DAY_STATE, json.dumps({m: {"until": st["until"], "error": st["error"], "key": _key_id(m)}
+                                          for m, st in _state.items() if st["status"] == "day" and st["until"] > now}))
+
+
+def load_state() -> None:
+    """Gọi khi mở app: nhớ lại model nào đã hết lượt ngày. Lỗi theo phút, server bận, model không dùng được thì thử lại từ đầu."""
+    try:
+        saved, now = json.loads(db.get_setting(DAY_STATE, "{}")), time.time()
+        with _lock:
+            for m, st in saved.items():
+                if now < st["until"] <= next_reset() + 60 and st["key"] == _key_id(m):
+                    _state[m] = {"status": "day", "until": st["until"], "error": st["error"]}
+    except (ValueError, KeyError, TypeError, AttributeError) as e:
+        log.warning("Không đọc được trạng thái model đã lưu: %s", e)
 
 
 def _retry_delay(text: str) -> float | None:
