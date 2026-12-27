@@ -3,6 +3,13 @@
 Cách đánh số: `MAJOR.MINOR.PATCH`. Thêm tính năng thì tăng số giữa (1.1.0), chỉ sửa lỗi thì tăng số cuối (1.0.1).
 Mỗi lần lên bản: sửa file `VERSION` và thêm mục mới **lên đầu** file này. App hiện số version ở đầu trang, bấm vào để xem file này.
 
+## 1.14.0 (27/12/2026)
+
+- **Giá mỗi bài trên card**: cạnh nhãn "trả phí" có số tiền của lần chấm đó. Bài miễn phí ghi 0 đ, kèm số tiền nếu phải trả phí. Rê chuột để xem USD và số token.
+- **Tổng tiền hôm nay** cạnh nút Thống kê ở đầu trang: chi phí thực tế / nếu trả phí hết. Gộp mọi lớp, tính cả chấm lại và đọc đáp án, tính lại từ 0 giờ mỗi ngày (giờ Việt Nam).
+- Bài lấy từ bộ nhớ hiện giá của lần chấm gốc và không cộng thêm vào tổng.
+- Đây là số **ước tính** theo bảng giá và tỷ giá ở trang Thống kê. Model chưa có trong bảng giá thì ghi "chưa có giá".
+
 ## 1.13.0 (27/12/2026)
 
 - **Tab 🎧 Buổi học online**: dùng chung lớp, học sinh và đáp án với tab Online, nhưng video được chấm theo kiểu buổi học dài. Tab Online vẫn chấm video ngắn như tab Offline.

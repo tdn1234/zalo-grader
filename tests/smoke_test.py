@@ -1176,6 +1176,47 @@ def test_paid_label():
         stats.GEMINI_PAID = old
 
 
+def test_cost_on_card_and_today():
+    from app import db, stats
+
+    old = {p["model"]: p for p in db.list_prices()}.get("mock")
+    with db._conn() as con:
+        con.execute("DELETE FROM prices WHERE model = 'mock'")
+    try:
+        send = lambda **f: client.post("/api/grammar", files={"file": ("gia.jpg", _img((249, 238, 243)), "image/jpeg")}, data=f).json()  # noqa: E731
+        r = send()
+        assert r["cost"] == {"usd": None, "vnd": None}                              # model chưa có giá
+        assert client.get("/api/stats/today").json()["unpriced"] >= 1
+
+        client.put("/api/prices/mock", json={"input_per_m": 1.0, "output_per_m": 2.0, "audio_per_m": 3.0})
+        r = client.get(f"/api/results/{r['id']}").json()                            # sửa giá: bài cũ có giá ngay
+        usd = 3100 / 1e6
+        assert abs(r["cost"]["usd"] - usd) < 1e-9 and abs(r["cost"]["vnd"] - usd * stats.usd_vnd()) < 1e-6
+        audio = stats.usage_cost({"model": "mock", "input": 100, "input_by_modality": {"AUDIO": 60}, "output": 5, "thinking": 5, "total": 110})
+        assert abs(audio["usd"] - (40 + 60 * 3 + 10 * 2) / 1e6) < 1e-12
+
+        a = client.get("/api/stats/today").json()
+        assert send()["cached"] is True                                            # từ bộ nhớ: tổng không đổi
+        assert client.get("/api/stats/today").json() == a
+        r2 = send(force="1")                                                        # chấm lại miễn phí: chỉ tăng "nếu trả phí hết"
+        b = client.get("/api/stats/today").json()
+        assert abs(b["full_cost"] - a["full_cost"] - usd) < 1e-9 and abs(b["actual_cost"] - a["actual_cost"]) < 1e-12
+        with db._conn() as con:
+            con.execute("UPDATE grading_stats SET paid = 1 WHERE result_id = ?", (r2["id"],))
+        c = client.get("/api/stats/today").json()
+        assert abs(c["actual_cost"] - b["actual_cost"] - usd) < 1e-9
+        start = stats.datetime.now(stats.VN_TZ).replace(hour=0, minute=0, second=0, microsecond=0)
+        with db._conn() as con:                                                     # 23:59:59 hôm qua giờ Việt Nam: không tính
+            con.execute("UPDATE grading_stats SET created_at = ? WHERE result_id = ?",
+                        (db._iso((start - db.timedelta(seconds=1)).astimezone(stats.timezone.utc)), r2["id"]))
+        assert client.get("/api/stats/today").json()["calls"] == c["calls"] - 1
+    finally:
+        with db._conn() as con:
+            con.execute("DELETE FROM prices WHERE model = 'mock'")
+        if old:
+            db.upsert_price("mock", old["provider"], old["input_per_m"], old["output_per_m"], old["audio_per_m"], old["note"])
+
+
 def test_answer_key():
     from app.grammar import AnswerItem, AnswerKey, format_answer_key
 

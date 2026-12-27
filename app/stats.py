@@ -26,6 +26,18 @@ def cost_usd(row: dict, price: dict | None) -> float | None:
     return (other_in * price["input_per_m"] + audio * audio_price + out * price["output_per_m"]) / 1e6
 
 
+def usage_cost(usage: dict) -> dict:
+    """Giá một bài trên card, theo bảng giá và tỷ giá hiện tại: {"usd", "vnd"}, None = model chưa có giá."""
+    price = next((p for p in db.list_prices() if p["model"] == usage.get("model")), None)
+    usd = cost_usd({"input_tokens": usage.get("input"), "output_tokens": usage.get("output"), "thinking_tokens": usage.get("thinking"),
+                    "audio_tokens": (usage.get("input_by_modality") or {}).get("AUDIO")}, price) if usage.get("total") else None
+    return {"usd": usd, "vnd": usd * usd_vnd() if usd is not None else None}
+
+
+def usd_vnd() -> float:
+    return float(db.get_setting("usd_vnd", str(DEFAULT_USD_VND)))
+
+
 def _avg(xs):
     xs = [x for x in xs if x is not None]
     return sum(xs) / len(xs) if xs else None
@@ -94,6 +106,13 @@ def by_month(rows: list[dict], prices: dict) -> list[dict]:
     for r in rows:
         groups[_month_of(r["created_at"])].append(r)
     return [{"month": m, **_sum(rs, prices)} for m, rs in sorted(groups.items(), reverse=True)]
+
+
+def today() -> dict:
+    """Tổng tiền hôm nay (giờ Việt Nam) của mọi lớp, kể cả chấm lại và đọc đáp án: hiện ở đầu trang chấm bài."""
+    start = datetime.now(VN_TZ).replace(hour=0, minute=0, second=0, microsecond=0).astimezone(timezone.utc)
+    s = _sum(db.stats_rows(start.strftime("%Y-%m-%dT%H:%M:%SZ")), {p["model"]: p for p in db.list_prices()})
+    return {**s, "usd_vnd": usd_vnd()}
 
 
 def compute(days: int = 30, kind: str = "", month: str = "", group: str = "") -> dict:
@@ -165,5 +184,5 @@ def compute(days: int = 30, kind: str = "", month: str = "", group: str = "") ->
         })
     classes = [{**c, "online": is_online(c["class_name"])} for c in by_class(rows, prices)]
     return {"days": days, "month": month, "kind": kind, "group": group, "classes": classes, "total": _sum(rows, prices),
-            "months": by_month(year, prices), "usd_vnd": float(db.get_setting("usd_vnd", str(DEFAULT_USD_VND))), "daily_items": DAILY_ITEMS, "gemini_paid": GEMINI_PAID,
+            "months": by_month(year, prices), "usd_vnd": usd_vnd(), "daily_items": DAILY_ITEMS, "gemini_paid": GEMINI_PAID,
             "models": models, "providers": providers}

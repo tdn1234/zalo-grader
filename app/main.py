@@ -94,6 +94,7 @@ def _response(row: dict, cached: bool) -> dict:
         "provider": row.get("provider") or "gemini",
     }
     out["paid"] = service.is_paid(out["provider"], out["usage"])
+    out["cost"] = stats.usage_cost(out["usage"])
     if row["image"]:
         out["image"] = grammar.to_data_url(row["image"])
     return out
@@ -189,6 +190,11 @@ def _group(v: str) -> str:
 def get_stats(days: int = 30, kind: str = "", month: str = "", group: str = ""):
     """month ("2026-12", giờ Việt Nam) có thì dùng thay cho days."""
     return _bad_request(stats.compute, min(max(days, 1), db.STATS_DAYS), kind if kind in ("speaking", "lesson", "grammar") else "", month, _group(group))
+
+
+@app.get("/api/stats/today")
+def get_stats_today():
+    return stats.today()
 
 
 class RateIn(BaseModel):

@@ -25,6 +25,16 @@
   .prov select.paid { border-color:#f79009; background:#fffaeb; color:#b54708; }
   .nav-link { font-size:14px; color:#2e6bd6; text-decoration:none; }
   .nav-link:hover { text-decoration:underline; }
+  .day-cost { font-size:13px; color:#475467; text-decoration:none; background:#f2f4f7; border-radius:8px; padding:3px 10px; font-variant-numeric:tabular-nums; }
+  .day-cost b { color:#b54708; }
+  /* thiếu chỗ thì cả cụm xuống hàng, chữ không bị ngắt; Thống kê + tổng tiền luôn đi cùng nhau */
+  header { flex-wrap:wrap; }
+  header h1, header .status, .nav-link, .day-cost, .mdl-btn { white-space:nowrap; }
+  header .prov, header .prov select { min-width:0; max-width:100%; }
+  .stat-links { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
+  .day-cost:hover { background:#e4e7ec; }
+  .cost { font-variant-numeric:tabular-nums; }
+  .cost b { color:#b54708; font-size:14px; }
   .tag.p-alibaba { background:#fff4e5; color:#b54708; }
   .tag.p-gemini { background:#eef4ff; color:#2e6bd6; }
   .tag.paid { background:#fff4e5; color:#b54708; font-weight:600; }
@@ -219,7 +229,8 @@
   <a href="#" class="ver" id="verBtn" title="Xem ghi chú phát hành"></a>
   <label class="prov" title="AI dùng để chấm cả bài kéo thả lẫn thư mục theo dõi. Khởi động lại app thì về lựa chọn mặc định.">AI:
     <select id="provSel"><option value="gemini">Gemini (chỉ miễn phí)</option></select></label>
-  <a href="/thong-ke.html" class="nav-link">Thống kê</a>
+  <span class="stat-links"><a href="/thong-ke.html" class="nav-link">Thống kê</a>
+    <a href="/thong-ke.html" class="day-cost" id="dayCost" hidden></a></span>
   <span class="status" id="status"></span>
   <button id="sndBtn" class="mdl-btn"></button>
   <button id="mdlBtn" class="mdl-btn" title="Trạng thái xoay vòng model Gemini">Model…</button>
@@ -372,6 +383,8 @@ let toastTimer;
 function toast(t, ms = 1800) { const el = $('#toast'); el.textContent = t; el.classList.add('show'); clearTimeout(toastTimer); toastTimer = setTimeout(() => el.classList.remove('show'), ms); }
 function updateCounter() { $('#counter').textContent = total ? `Đã chấm ${done}/${total}` : ''; }
 const fmt = n => Number(n || 0).toLocaleString('vi-VN');
+const fmtVnd = v => v > 0 && v < 1 ? '<1 đ' : fmt(Math.round(v)) + ' đ';
+const fmtUsd = v => (v === 0 ? '0' : v < 0.01 ? v.toFixed(5) : v < 1 ? v.toFixed(4) : v.toFixed(2)) + ' USD';
 const fmtDate = iso => iso ? new Date(iso).toLocaleString('vi-VN', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '';
 function esc(s) { return String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
 function debounce(fn, ms) { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; }
@@ -681,7 +694,16 @@ async function applySync(s) {
     if (!ansDirty && (v.s !== ansVals().s || v.g !== ansVals().g)) { resetAnsBase(); updateRevertBtn(); }
   }
 }
-async function loadSync() { try { await applySync(await api('/api/sync')); } catch {} }
+async function loadSync() { loadDayCost(); try { await applySync(await api('/api/sync')); } catch {} }
+// Tổng tiền hôm nay cạnh nút Thống kê: nạp cùng nhịp với trạng thái đồng bộ (sau mỗi lần ghi, mỗi 10 giây)
+async function loadDayCost() {
+  let s; try { s = await api('/api/stats/today'); } catch { return; }
+  const el = $('#dayCost'), v = x => esc(fmtVnd(x * s.usd_vnd)), star = s.unpriced ? '*' : '';
+  el.innerHTML = `Hôm nay: <b>${v(s.actual_cost)}</b>${star} / nếu trả phí hết: ${v(s.full_cost)}${star}`;
+  el.title = `Chi phí ước tính hôm nay, mọi lớp (kể cả chấm lại và đọc đáp án): ${s.calls} lượt gọi AI.\nThực tế: ${fmtUsd(s.actual_cost)}\nNếu trả phí hết: ${fmtUsd(s.full_cost)}`
+    + (s.unpriced ? `\n* ${s.unpriced} lượt chưa tính được vì model chưa có giá.` : '') + '\nBấm để xem thống kê.';
+  el.hidden = false;
+}
 let syncTimer;
 function syncSoon() { clearTimeout(syncTimer); syncTimer = setTimeout(loadSync, 300); }
 // Còn dữ liệu (đáp án, thống kê) chưa đẩy lên Drive, hoặc đáp án đang gõ chưa kịp lưu
@@ -1119,7 +1141,7 @@ let ansReading = 0;   // số lượt AI đang đọc đáp án
 const pageBusy = () => running > 0 || ansReading > 0 || pdfSplitting > 0
   || uploadCards().some(c => ['waiting', 'queued', 'grading', 'retrying'].includes(c._state));
 let insideNav = false;   // đang chuyển sang trang Thống kê: trang đó cũng nhắc đồng bộ, không cần hỏi ở đây
-$('.nav-link').addEventListener('click', () => { insideNav = true; setTimeout(() => { insideNav = false; }, 1000); });
+$$('.nav-link, #dayCost').forEach(a => a.addEventListener('click', () => { insideNav = true; setTimeout(() => { insideNav = false; }, 1000); }));
 window.addEventListener('beforeunload', e => {
   const sync = !insideNav && unsynced();
   if (!pageBusy() && !sync) return;
@@ -1207,13 +1229,22 @@ function createCard({ file, kind, name, classId = '', className = '', student = 
 const feeTag = (paid, big = false) => paid ? `<span class="tag paid${big ? ' fee' : ''}">${big ? '💰 ' : ''}trả phí</span>`
   : `<span class="tag free${big ? ' fee' : ''}">miễn phí</span>`;
 
+// Giá ước tính của lần chấm này (theo bảng giá ở trang Thống kê), đứng sau nhãn miễn phí / trả phí
+function costTag(d) {
+  const { usd, vnd } = d.cost || {};
+  if (usd == null) return ' · <span class="cost" title="Thêm giá của model này ở trang Thống kê">chưa có giá</span>';
+  const u = d.usage, title = `Ước tính theo bảng giá ở trang Thống kê: ${fmtUsd(usd)}\nToken vào ${fmt(u.input)} · ra ${fmt(u.output)} · suy nghĩ ${fmt(u.thinking)}`;
+  const v = esc(fmtVnd(vnd));
+  return ` · <span class="cost" title="${title}">${d.paid ? `<b>${v}</b>` : `<b>0 đ</b> (nếu trả phí: ${v})`}</span>`;
+}
+
 function showResult(card, d) {
   card._resultId = d.id;
   if (!$('.student', card).value.trim()) $('.student', card).value = d.student || NO_NAME;
   const pv = d.provider || d.usage?.provider || 'gemini';
   // giờ chấm + AI, model, miễn phí / trả phí (với bài lấy từ bộ nhớ: của lần chấm gốc)
   const when = fmtDate(d.created_at) + (d.usage?.model
-    ? ` bằng <span class="tag p-${pv}">${pv === 'alibaba' ? 'Alibaba' : 'Gemini'}</span> <b>${esc(d.usage.model)}</b> ${feeTag(d.paid, true)}` : '');
+    ? ` bằng <span class="tag p-${pv}">${pv === 'alibaba' ? 'Alibaba' : 'Gemini'}</span> <b>${esc(d.usage.model)}</b> ${feeTag(d.paid, true)}${costTag(d)}` : '');
   const ans = d.answer ? `theo đáp án lớp <b>${esc(d.class_name)}</b>` : (d.class_name ? `lớp ${esc(d.class_name)}, chưa có đáp án → AI tự chấm` : 'không dùng đáp án');
   const fb = d.usage?.fallback;
   const note = card._note ? `<br><span class="warn">⚠ ${esc(card._note)}</span>` : '';
@@ -1223,7 +1254,7 @@ function showResult(card, d) {
     : !card._file
     ? `Từ lịch sử · chấm lúc ${when} · ${ans}`
     : d.cached
-    ? `<span class="cached">Đã chấm lúc ${when}, lấy từ bộ nhớ (không tốn token)</span> · ${ans}`
+    ? `<span class="cached">Đã chấm lúc ${when}, lấy từ bộ nhớ (không tính thêm tiền)</span> · ${ans}`
     : `Chấm lúc ${when} · ${ans}`;
   if (d.usage?.auto_rotated) $('.meta', card).insertAdjacentHTML('beforeend', ' · <span class="auto-rot">↻ app đã tự xoay ảnh cho thẳng</span>');
   if (fb) $('.meta', card).insertAdjacentHTML('beforeend', `<br><span class="warn fallback">⚠ Alibaba lỗi nên đã chuyển sang Gemini chấm: ${esc(fb.reason)}</span>`);

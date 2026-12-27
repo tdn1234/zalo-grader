@@ -78,6 +78,7 @@ await page.waitForFunction(() => document.querySelector('#cards .card .msg'), nu
 await page.waitForFunction(() => document.querySelector('#cards canvas')?.dataset.layout, null, { timeout: 15000 });
 const meta = await page.$eval('#cards .card:has(canvas) .meta', m => m.textContent);
 check('ghi chú giờ chấm có model và miễn phí / trả phí', /^Chấm lúc .* bằng Gemini mock miễn phí · /.test(meta), meta);
+check('card: model chưa có giá thì báo', /chưa có giá/.test(meta), meta);
 check('tag miễn phí trên card to, nền đậm', await page.$eval('#cards .card .meta .tag.free.fee', t => parseFloat(getComputedStyle(t).fontSize) >= 14 && getComputedStyle(t).color === 'rgb(255, 255, 255)'));
 check('"Không tên": ảnh không ghi tên, ẩn ô tick ghi tên', await page.$eval('#cards .card:has(canvas)', c => c.querySelector('canvas').dataset.nameRect === '' && c.querySelector('.name-opt').hidden));
 check('bấm "Bắt đầu chấm" thì mới gửi chấm', gradeRequests > 0 && await page.$eval('#startBtn', b => b.disabled));
@@ -881,6 +882,17 @@ check('tải lại trang khi đang ở tab Online: luôn về Offline', await ta
 
 // ---- trang thống kê: theo lớp, học sinh, tháng, VND + USD ----
 await page.request.put(BASE + '/api/prices/mock', { data: { provider: 'gemini', input_per_m: 1.5, output_per_m: 9 } });
+await page.evaluate(() => loadDayCost());
+const dayCost = await page.textContent('#dayCost');
+check('header: tổng tiền hôm nay cạnh nút Thống kê', /^Hôm nay: 0 đ\*? \/ nếu trả phí hết: [\d.]+ đ/.test(dayCost) && !/hết: 0 đ/.test(dayCost), dayCost);
+await page.evaluate(() => { document.querySelector('#history').open = true; });
+await page.waitForSelector('#hBody .h-open');
+await page.click('#hBody .h-open');
+await page.waitForSelector('#cards .card .cost');
+const cost = await page.textContent('#cards .card .cost');
+check('card: có giá ước tính', /^0 đ \(nếu trả phí: [\d.]+ đ\)$/.test(cost), cost);
+if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT });
+await page.click('#clear');
 const sp = await ctx.newPage();
 sp.on('pageerror', e => errors.push('thong-ke: ' + e.message));
 await sp.goto(BASE + '/thong-ke.html');
