@@ -126,6 +126,20 @@
       ]
     },
     {
+      "name": "k4.N1",
+      "type": "online",
+      "students": [
+        "Henry",
+        "Jay",
+        "Gavin",
+        "Alex",
+        "Coca",
+        "Mark",
+        "Eric",
+        "Brian"
+      ]
+    },
+    {
       "name": "k5",
       "students": [
         "Jason",
@@ -157,6 +171,19 @@
       ]
     },
     {
+      "name": "k6.1 (online)",
+      "type": "online",
+      "students": [
+        "Mango",
+        "Mary",
+        "Cherry",
+        "Eric",
+        "Peter",
+        "Kate",
+        "Tessa"
+      ]
+    },
+    {
       "name": "k6.2",
       "students": [
         "Rolex",
@@ -174,7 +201,12 @@
       "type": "online",
       "students": [
         "Sun",
-        "Bill"
+        "Bill",
+        "Jenifer",
+        "Lyndy",
+        "Ruby",
+        "Lucy",
+        "Rober"
       ]
     },
     {
