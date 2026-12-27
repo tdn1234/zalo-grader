@@ -3,6 +3,12 @@
 Cách đánh số: `MAJOR.MINOR.PATCH`. Thêm tính năng thì tăng số giữa (1.1.0), chỉ sửa lỗi thì tăng số cuối (1.0.1).
 Mỗi lần lên bản: sửa file `VERSION` và thêm mục mới **lên đầu** file này. App hiện số version ở đầu trang, bấm vào để xem file này.
 
+## 1.15.0 (27/12/2026)
+
+- **Xem ảnh gốc ngay khi vừa thả vào**: card ảnh hiện ảnh thu nhỏ trong lúc chờ chấm, đang chấm và khi báo lỗi. Bấm vào ảnh để xem ảnh lớn trong tab mới. Không gọi AI, không tốn token.
+- Trang PDF và ảnh HEIC (iPhone) cũng xem trước được. Chấm xong thì ảnh thu nhỏ ẩn đi vì card đã có ảnh kết quả.
+- Ảnh xem trước là ảnh bạn thả vào: ảnh ngang hoặc ngược chỉ được app tự xoay khi chấm.
+
 ## 1.14.0 (27/12/2026)
 
 - **Giá mỗi bài trên card**: cạnh nhãn "trả phí" có số tiền của lần chấm đó. Bài miễn phí ghi 0 đ, kèm số tiền nếu phải trả phí. Rê chuột để xem USD và số token.

@@ -144,6 +144,20 @@ def test_pdf_pages():
     assert r.status_code == 400 and "PDF" in r.json()["detail"]
 
 
+def test_preview_heic():
+    # HEIC: Chrome không mở được -> server đổi sang JPEG để xem trước, không chấm, không lưu
+    import base64
+    before = len(client.get("/api/history").json())
+    buf = io.BytesIO()
+    Image.new("RGB", (640, 480), (200, 180, 160)).save(buf, format="HEIF")
+    r = client.post("/api/preview", files={"file": ("iphone.heic", buf.getvalue(), "")})
+    assert r.status_code == 200, r.text
+    im = Image.open(io.BytesIO(base64.b64decode(r.json()["image"].split(",", 1)[1])))
+    assert im.format == "JPEG" and im.size == (640, 480)
+    assert client.post("/api/preview", files={"file": ("hong.heic", b"rac", "")}).status_code == 400
+    assert len(client.get("/api/history").json()) == before
+
+
 def test_grammar_no_errors():
     # MOCK: ảnh xanh lá = bài không có lỗi -> không có tóm tắt / nhận xét, lịch sử ghi "Không có lỗi"
     buf = io.BytesIO()

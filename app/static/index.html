@@ -126,6 +126,10 @@
   .ans-box { margin-top:10px; padding:12px; border:1px solid #99f6e0; background:#f6fefc; border-radius:10px; }
   .ans-box textarea { width:100%; min-height:180px; resize:vertical; margin-top:6px; }
   .waiting { color:#b54708; }
+  .src-img { display:inline-block; margin:8px 0; padding:0; border:1px solid var(--line); border-radius:8px; background:#f8fafc; overflow:hidden; cursor:zoom-in; max-width:100%; }
+  .src-img[hidden] { display:none; }
+  .src-img img { display:block; height:220px; max-width:100%; object-fit:contain; }
+  .src-img .muted { display:block; padding:10px 12px; font-size:13px; }
   .want-ans { margin-top:8px; font-size:14px; font-weight:600; color:#107569; display:inline-flex; align-items:center; gap:6px; cursor:pointer; }
   .want-ans.off { color:var(--muted); font-weight:400; cursor:default; }
   .ans-box.saved textarea { background:#f2f4f7; color:var(--muted); }
@@ -593,7 +597,11 @@ function gradingStatus() {
   if (ibFailed || states.includes('error')) return 'error';
   return states.includes('done') && !states.includes('waiting') ? 'done' : '';
 }
-function setState(card, state) { card._state = state; updateTitle(); updateCopyAll(); }
+function setState(card, state) {
+  card._state = state;
+  const src = $('.src-img', card); if (src) src.hidden = state === 'done';   // chấm xong đã có ảnh kết quả
+  updateTitle(); updateCopyAll();
+}
 
 function updateAnsInfo() {
   const c = curClass();
@@ -1182,6 +1190,42 @@ async function grade(job) {
   }
 }
 
+// Ảnh vừa thả: xem được ngay khi chờ chấm / đang chấm (nằm ngoài .body nên không bị xoá khi trạng thái đổi), bấm để mở tab mới.
+// Lấy thẳng từ file trên máy, không gọi AI. Chrome không mở được HEIC thì nhờ server đổi sang JPEG.
+let srcSeq = 0;
+function sourcePreview(card) {
+  const btn = document.createElement('button'), tabName = 'anh-goc-tai-len-' + (++srcSeq);
+  btn.type = 'button'; btn.className = 'src-img'; btn.title = 'Bấm để xem ảnh gốc lớn trong tab mới';
+  const img = document.createElement('img');
+  img.alt = 'Ảnh gốc';
+  btn.append(img);
+  $('.meta', card).after(btn);
+  const show = blob => { if (card._srcUrl) URL.revokeObjectURL(card._srcUrl); img.src = card._srcUrl = URL.createObjectURL(blob); };
+  const fail = () => { btn.disabled = true; btn.innerHTML = '<span class="muted">Không xem trước được ảnh này</span>'; };
+  img.onerror = async () => {
+    img.onerror = fail;
+    btn.disabled = true; img.hidden = true;
+    btn.insertAdjacentHTML('beforeend', '<span class="muted">Đang mở ảnh…</span>');
+    try {
+      const fd = new FormData(); fd.append('file', card._file);
+      const { image } = await api('/api/preview', { method: 'POST', body: fd });
+      const blob = await (await fetch(image)).blob();
+      if (card._srcClosed) return;
+      $('.muted', btn).remove(); img.hidden = false; btn.disabled = false;
+      show(blob);
+    } catch { fail(); }
+  };
+  btn.onclick = () => {
+    const tab = window.open(card._srcUrl, tabName);
+    if (tab) tab.focus(); else toast('Trình duyệt chặn mở tab mới, hãy cho phép cửa sổ bật lên cho trang này');
+  };
+  show(card._file);
+}
+// Đóng card bằng cách nào (✕, Xoá tất cả, đổi tab) cũng giải phóng ảnh xem trước
+new MutationObserver(list => list.forEach(m => m.removedNodes.forEach(c => {
+  if (c._srcUrl && !c.isConnected) { c._srcClosed = true; URL.revokeObjectURL(c._srcUrl); c._srcUrl = ''; }
+}))).observe($('#cards'), { childList: true });
+
 function createCard({ file, kind, name, classId = '', className = '', student = '', source, audioUrl = '', inboxId = null, note = '' }) {
   const card = document.createElement('div');
   card.className = 'card';
@@ -1202,6 +1246,7 @@ function createCard({ file, kind, name, classId = '', className = '', student = 
     </div>
     <div class="meta"></div>
     <div class="body"><div class="spinner">Đang chờ…</div></div>`;
+  if (card._source === 'upload' && kind === 'grammar') sourcePreview(card);
   $('.retry', card).onclick = async () => { if (await readyToGrade([card])) enqueue(card, true); };
   $('.remove', card).onclick = () => { cancelRetry(card); card.remove(); updateStartBtn(); updateCopyAll(); };
   if (file) $('.pick input', card).onchange = updateCopyAll;

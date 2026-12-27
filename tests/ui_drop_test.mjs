@@ -482,6 +482,41 @@ check('ảnh không có lỗi: không có nút "Xem ảnh gốc"', !(await page.
   check('xoay ảnh: bấm Huỷ thì đóng xem trước', !(await page.$('.rot-box')));
 }
 
+// ---- xem ảnh gốc khi chờ chấm / đang chấm ----
+{
+  await page.click('#clear');
+  await page.setInputFiles('#picker', { name: 'xem-goc.png', mimeType: 'image/png', buffer: Buffer.concat([await makeImage(false), Buffer.from('xem-goc')]) });
+  const loaded = () => page.waitForFunction(() => { const i = document.querySelector('#cards .src-img img'); return i?.complete && i.naturalWidth === 1000 && i.offsetHeight > 100; }, null, { timeout: 5000 }).then(() => true, () => false);
+  check('ảnh gốc hiện ngay khi vừa thả, chưa gửi chấm', await loaded() && await page.$eval('#cards .card', c => c._state) === 'waiting');
+  await page.screenshot({ path: path.join(process.env.SHOT_DIR || tmp, 'source-image.png') });
+  const [tab] = await Promise.all([ctx.waitForEvent('page'), page.click('#cards .src-img')]);
+  await tab.waitForLoadState();
+  check('bấm ảnh: mở ảnh gốc trong tab mới', tab.url().startsWith('blob:') && await tab.$eval('img', i => i.naturalWidth) === 1000, tab.url());
+  await tab.close();
+  let release; const gate = new Promise(ok => { release = ok; });
+  await page.route('**/api/grammar', async route => { await gate; await route.continue(); });
+  await page.click('#startBtn');
+  await page.waitForFunction(() => document.querySelector('#cards .card')._state === 'grading');
+  check('đang chấm vẫn xem được ảnh gốc', await page.isVisible('#cards .src-img img'));
+  release();
+  await page.waitForFunction(() => document.querySelector('#cards .card')._state === 'done', null, { timeout: 15000 });
+  check('chấm xong: ẩn ảnh xem trước', !(await page.isVisible('#cards .src-img')));
+  await page.unroute('**/api/grammar');
+  // ảnh trình duyệt không mở được (HEIC): lấy bản JPEG từ server
+  const jpg = 'data:image/png;base64,' + (await makeImage(false)).toString('base64');
+  await page.route('**/api/preview', route => route.fulfill({ json: { image: jpg } }));
+  await page.click('#clear');
+  await page.setInputFiles('#picker', { name: 'iphone.heic', mimeType: '', buffer: Buffer.from('heic gia') });
+  check('ảnh HEIC: xem trước qua server', await loaded() && await page.$eval('#cards .src-img', b => !b.disabled));
+  await page.unroute('**/api/preview');
+  await page.setInputFiles('#picker', { name: 'hong.heic', mimeType: '', buffer: Buffer.from('rac') });
+  await page.waitForFunction(() => /Không xem trước được/.test(document.querySelector('#cards .src-img')?.textContent), null, { timeout: 5000 });
+  check('ảnh hỏng: báo không xem trước được, card vẫn còn', await cards() === 2);
+  const url = await page.$eval('#cards .card:last-child', c => c._srcUrl);
+  await page.click('#clear');
+  check('đóng card: giải phóng ảnh', await page.evaluate(u => fetch(u).then(() => false, () => true), url));
+}
+
 // ---- lưu kết quả vào đáp án của lớp ----
 await page.evaluate(async () => {
   const j = (m, b) => ({ method: m, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) });

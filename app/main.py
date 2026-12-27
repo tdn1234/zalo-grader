@@ -307,6 +307,17 @@ async def pdf_pages(file: UploadFile = File(...)):
     return {"pages": ["data:image/jpeg;base64," + base64.b64encode(p).decode() for p in pages]}
 
 
+@app.post("/api/preview")
+async def preview_image(file: UploadFile = File(...)):
+    """Đổi ảnh trình duyệt không mở được (HEIC) sang JPEG để xem trước khi chấm. Không gọi AI, không lưu."""
+    data = await _read(file)
+    try:
+        image = await run_in_threadpool(grammar.prepare_image, data)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    return {"image": grammar.to_data_url(image)}
+
+
 @app.post("/api/speaking")
 async def grade_speaking(file: UploadFile = File(...), class_id: str = Form(""), student: str = Form(""),
                          force: bool = Form(False)):

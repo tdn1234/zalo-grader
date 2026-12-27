@@ -28,7 +28,7 @@ Nếu muốn thử giao diện mà chưa có key, đặt `MOCK_GEMINI=1` trong f
 ## Cách dùng hằng ngày
 
 1. Lưu video hoặc ảnh từ Zalo về máy. Nên đặt tên file theo tên học sinh, ví dụ `An_lop3.mp4`.
-2. Kéo thả nhiều file vào **bất kỳ đâu trên trang** (khi kéo vào sẽ hiện khung "Thả file vào đây để chấm"), hoặc bấm vào khung nét đứt để chọn file. File kéo vào ở trạng thái **"Chờ chấm"**, chưa gửi đi: chọn lớp, nhập tên học sinh (hoặc bấm ✕ bỏ bài thừa), rồi bấm **▶ Bắt đầu chấm**. Ứng dụng chấm mỗi lần 2 bài.
+2. Kéo thả nhiều file vào **bất kỳ đâu trên trang** (khi kéo vào sẽ hiện khung "Thả file vào đây để chấm"), hoặc bấm vào khung nét đứt để chọn file. File kéo vào ở trạng thái **"Chờ chấm"**, chưa gửi đi: chọn lớp, nhập tên học sinh (hoặc bấm ✕ bỏ bài thừa), rồi bấm **▶ Bắt đầu chấm**. Card ảnh hiện sẵn ảnh gốc trong lúc chờ và đang chấm, bấm vào để xem ảnh lớn trong tab mới. Ứng dụng chấm mỗi lần 2 bài.
 3. **Bài phát âm:**
    - Nghe lại đoạn audio.
    - Xem dòng "Gemini nghe được" để kiểm tra Gemini có nghe nhầm không.
