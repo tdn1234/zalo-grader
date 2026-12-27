@@ -14,7 +14,7 @@ from pathlib import Path
 
 from fastapi.concurrency import run_in_threadpool
 
-from . import db, gemini, service
+from . import classes_store, db, gemini, service
 
 log = logging.getLogger("watcher")
 
@@ -23,6 +23,7 @@ INTERVAL = float(os.getenv("WATCH_INTERVAL", "5"))
 MAX_AGE_DAYS = float(os.getenv("WATCH_MAX_AGE_DAYS", "3"))  # file cũ hơn: chờ giáo viên quyết định
 IDLE_MINUTES = float(os.getenv("WATCH_IDLE_MINUTES", "30"))  # tự dừng quét khi không có file mới; 0 = không tự dừng
 DONE_DIR = "da-cham"
+LESSON_DIR = "buoi-hoc"   # <lớp online>/buoi-hoc/: video buổi học dài, các chỗ khác là video ngắn
 RETRY_MINUTES = 5
 MAX_ATTEMPTS = 3
 
@@ -41,9 +42,16 @@ _loop_task: asyncio.Task | None = None
 _last_activity = 0.0  # lần cuối có file mới / đang chấm (để tự dừng)
 
 
-def kind_of(path: Path) -> str | None:
+def kind_of(path: Path, rel: Path | None = None) -> str | None:
+    """rel: đường dẫn tính từ thư mục theo dõi. Video, audio trong <lớp online>/buoi-hoc/ là buổi học dài ("lesson")."""
     ext = path.suffix.lower()
-    return "grammar" if ext in IMAGE_EXT else "speaking" if ext in MEDIA_EXT else None
+    if ext in IMAGE_EXT:
+        return "grammar"
+    if ext not in MEDIA_EXT:
+        return None
+    in_lesson_dir = rel is not None and len(rel.parts) > 2 and rel.parts[1].lower() == LESSON_DIR
+    cls = classes_store.get(rel.parts[0]) if in_lesson_dir else None
+    return "lesson" if cls and cls["type"] == classes_store.ONLINE else "speaking"
 
 
 def student_from_filename(name: str) -> str:
@@ -94,7 +102,7 @@ def scan_once() -> dict:
                                 attempts=0, error="", next_try_at="")
             continue
         class_name = rel.parts[0] if len(rel.parts) > 1 else ""
-        db.inbox_add(path=key, kind=kind_of(p), class_name=class_name, student=db.match_student(student_from_filename(p.name), class_name),
+        db.inbox_add(path=key, kind=kind_of(p, rel), class_name=class_name, student=db.match_student(student_from_filename(p.name), class_name),
                      size=st.st_size, mtime=st.st_mtime, status=status)
         added += 1
     _seen.clear()
@@ -129,7 +137,7 @@ async def process(item_id: int) -> None:
     db.inbox_update(item_id, status="grading", error="")
     try:
         path = INBOX_DIR / item["path"]
-        data = await run_in_threadpool(path.read_bytes)
+        data = path if item["kind"] == "lesson" else await run_in_threadpool(path.read_bytes)
         cls = db.get_class_by_name(item["class_name"]) if item["class_name"] else None
         row, _cached = await service.grade(item["kind"], data, path.name, cls, item["student"] or None)
         new_path = await run_in_threadpool(_move_to_done, item["path"])

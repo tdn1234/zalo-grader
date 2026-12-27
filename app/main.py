@@ -3,6 +3,8 @@ import base64
 import json
 import logging
 import os
+import shutil
+import tempfile
 import time
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
@@ -14,7 +16,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import db, drive_sync, gemini, grammar, qwen, service, stats, watcher
+from . import db, drive_sync, gemini, grammar, lesson, qwen, service, stats, watcher
 
 logging.basicConfig(level=logging.INFO)
 log = logging.getLogger("app")
@@ -179,10 +181,14 @@ class PriceIn(BaseModel):
     note: str = ""
 
 
+def _group(v: str) -> str:
+    return v if v in ("offline", "online") else ""
+
+
 @app.get("/api/stats")
-def get_stats(days: int = 30, kind: str = "", month: str = ""):
+def get_stats(days: int = 30, kind: str = "", month: str = "", group: str = ""):
     """month ("2026-12", giờ Việt Nam) có thì dùng thay cho days."""
-    return _bad_request(stats.compute, min(max(days, 1), db.STATS_DAYS), kind if kind in ("speaking", "grammar") else "", month)
+    return _bad_request(stats.compute, min(max(days, 1), db.STATS_DAYS), kind if kind in ("speaking", "lesson", "grammar") else "", month, _group(group))
 
 
 class RateIn(BaseModel):
@@ -221,6 +227,7 @@ class ClassIn(BaseModel):
     speaking_answer: str | None = None
     grammar_answer: str | None = None
     students: str | None = None
+    type: str | None = None   # "offline" (mặc định) / "online", chỉ dùng khi tạo lớp
 
 
 @app.get("/api/classes")
@@ -230,12 +237,12 @@ def list_classes():
 
 @app.post("/api/classes")
 def create_class(body: ClassIn):
-    return _bad_request(db.create_class, body.name or "")
+    return _bad_request(db.create_class, body.name or "", body.type or "offline")
 
 
 @app.put("/api/classes/{class_name}")
 def update_class(class_name: str, body: ClassIn):
-    cls = _bad_request(db.update_class, class_name, **body.model_dump())
+    cls = _bad_request(db.update_class, class_name, **body.model_dump(exclude={"type"}))
     if not cls:
         raise HTTPException(404, "Không tìm thấy lớp.")
     return cls
@@ -300,6 +307,31 @@ async def grade_speaking(file: UploadFile = File(...), class_id: str = Form(""),
     return await _grade("speaking", file, class_id, student, force)
 
 
+def _save_temp(file: UploadFile) -> Path:
+    with tempfile.NamedTemporaryFile(delete=False, prefix="lesson-", suffix=Path(file.filename or "").suffix or ".mp4") as f:
+        shutil.copyfileobj(file.file, f, 1024 * 1024)
+        return Path(f.name)
+
+
+@app.post("/api/lesson")
+async def grade_lesson(file: UploadFile = File(...), class_id: str = Form(""), student: str = Form(""),
+                       force: bool = Form(False)):
+    """Buổi học dài của lớp online: có giọng giáo viên và học sinh, chỉ đánh giá học sinh."""
+    if not file.size:
+        raise HTTPException(400, "File rỗng.")
+    if file.size > lesson.MAX_UPLOAD_MB * 1024 * 1024:
+        raise HTTPException(413, f"File lớn hơn {lesson.MAX_UPLOAD_MB}MB.")
+    cls = _bad_request(db.get_class_by_name, class_id) if class_id.strip() else None
+    path = await run_in_threadpool(_save_temp, file)
+    try:
+        row, cached = await service.grade("lesson", path, file.filename or "video.mp4", cls, _student(student), force)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    finally:
+        path.unlink(missing_ok=True)
+    return _response(row, cached)
+
+
 @app.post("/api/grammar")
 async def grade_grammar(file: UploadFile = File(...), class_id: str = Form(""), student: str = Form(""),
                         force: bool = Form(False), rotate: int | None = Form(None)):
@@ -316,8 +348,8 @@ class ResultIn(BaseModel):
 
 
 @app.get("/api/history")
-def history(kind: str = "", class_name: str = "", q: str = "", limit: int = 200):
-    rows = db.history(kind, class_name, q, min(max(limit, 1), 1000))
+def history(kind: str = "", class_name: str = "", q: str = "", limit: int = 200, group: str = ""):
+    rows = _bad_request(db.history, kind, class_name, q, min(max(limit, 1), 1000), _group(group))
     for r in rows:
         r["paid"] = service.is_paid(r["provider"], r)
     return rows

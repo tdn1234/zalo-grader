@@ -1321,6 +1321,89 @@ def test_classes_json_file():
     db.classes_store.write_all([{"name": n} for n in db.DEFAULT_CLASSES])
 
 
+def test_online_classes():
+    import json
+
+    from app import classes_store, db
+
+    path = classes_store.CLASSES_FILE
+    try:
+        c = client.post("/api/classes", json={"name": "on1", "type": "online"}).json()
+        assert c["type"] == "online" and client.post("/api/classes", json={"name": "off1"}).json()["type"] == "offline"
+        client.put("/api/classes/on1", json={"students": "Bin\nTôm", "grammar_answer": "1. goes", "type": "offline"})
+        client.put("/api/classes/off1", json={"students": "Bin"})
+        r = client.post("/api/classes", json={"name": "ON1"})                    # tên lớp không trùng giữa hai tab
+        assert r.status_code == 400 and "Online" in r.json()["detail"]
+        assert client.put("/api/classes/on1", json={"name": "Off1"}).status_code == 400
+        assert client.post("/api/classes", json={"name": "x1", "type": "khac"}).status_code == 400
+        c = client.put("/api/classes/on1", json={"name": "on2"}).json()          # đổi tên: vẫn là lớp online, giữ đáp án
+        assert (c["type"], c["students"], c["grammar_answer"]) == ("online", "Bin\nTôm", "1. goes")
+        items = {x["name"]: x for x in json.loads(path.read_text(encoding="utf-8"))["classes"]}
+        assert items["on2"]["type"] == "online" and "type" not in items["off1"]
+
+        for i, cls in enumerate(("on2", "off1", "")):
+            r = client.post("/api/grammar", files={"file": (f"o{i}.jpg", _img((240, 240, 200 + i)), "image/jpeg")},
+                            data={"class_id": cls, "student": "Bin"})
+            assert r.status_code == 200, r.text
+        names = lambda g: {x["filename"] for x in client.get(f"/api/history?q=o&group={g}").json()} & {"o0.jpg", "o1.jpg", "o2.jpg"}  # noqa: E731
+        assert names("online") == {"o0.jpg"} and names("offline") == {"o1.jpg", "o2.jpg"} and len(names("")) == 3
+        on, off, both = (client.get(f"/api/stats?group={g}").json() for g in ("online", "offline", ""))
+        assert [(x["class_name"], x["online"], x["count"]) for x in on["classes"]] == [("on2", True, 1)]
+        assert "on2" not in [x["class_name"] for x in off["classes"]] and not any(x["online"] for x in off["classes"])
+        assert on["total"]["calls"] + off["total"]["calls"] == both["total"]["calls"]
+    finally:
+        classes_store.write_all([{"name": n} for n in db.DEFAULT_CLASSES])
+
+
+def test_lesson():
+    """Buổi học dài: tách riêng với video ngắn (cache, prompt, số lỗi), mốc thời gian sai thì bỏ."""
+    from app import classes_store, db, gemini, lesson, prompts, prompts_lesson, service, watcher
+
+    out = Path(tempfile.mkdtemp()) / "lesson.mp3"
+    subprocess.run(["ffmpeg", "-y", "-f", "lavfi", "-i", "sine=frequency=300:duration=4", str(out)], capture_output=True, check=True)
+    data = out.read_bytes()
+    send = lambda url, **f: client.post(url, files={"file": ("Bin.mp3", data, "audio/mpeg")}, data={"class_id": "onl", "student": "Bin", **f})  # noqa: E731
+    try:
+        client.post("/api/classes", json={"name": "onl", "type": "online"})
+        r = send("/api/lesson")
+        assert r.status_code == 200, r.text
+        r = r.json()
+        assert r["kind"] == "lesson" and [(i["time"], i["word"]) for i in r["issues"]] == [("00:01", "three"), ("", "cats")]
+        assert r["usage"]["audio_seconds"] == 4 and r["provider"] == "gemini"
+        assert send("/api/lesson").json()["cached"] is True
+        s = send("/api/speaking").json()                                # cùng file, chấm kiểu video ngắn: không dùng chung kết quả
+        assert s["cached"] is False and "transcript" in s and "issues" not in s
+        h = client.get("/api/history?kind=lesson").json()
+        assert [x["id"] for x in h] == [r["id"]] and h[0]["summary"] == r["summary"]
+        assert client.get("/api/stats?kind=lesson").json()["total"]["count"] == 1
+        assert client.post("/api/lesson", files={"file": ("x.mp4", b"rac", "video/mp4")}).status_code == 400
+        assert client.post("/api/lesson", files={"file": ("x.mp4", b"", "video/mp4")}).status_code == 400
+        for name in ("MAX_UPLOAD_MB", "MAX_MINUTES"):                   # quá dung lượng / quá dài
+            old = getattr(lesson, name)
+            setattr(lesson, name, 0 if name == "MAX_UPLOAD_MB" else 0.01)
+            try:
+                assert send("/api/lesson", force="1").status_code == (413 if name == "MAX_UPLOAD_MB" else 400)
+            finally:
+                setattr(lesson, name, old)
+        assert not list(Path(tempfile.gettempdir()).glob("lesson-*"))   # không để lại file tạm
+
+        assert [lesson._seconds(t) for t in ("07:32", "1:02:03", "72:10", "7", "", "ab:cd")] == [452, 3723, 4330, None, None, None]
+        none = lesson.clean(lesson._mock().model_copy(update={"student_found": False}), 60)
+        assert none.issues == [] and none.message == ""
+        assert "HỌC SINH" in prompts_lesson.system(7) and "tối đa 7 từ" in prompts_lesson.system(7) and "<<" not in prompts_lesson.system(7)
+        assert prompts_lesson.system(7) != prompts.speaking_system(7) and (lesson.MIN_ERRORS, lesson.MAX_ERRORS) == (5, 10)
+        assert service.get_provider("lesson") == "gemini"
+        from google.genai import types
+        types.GenerateContentConfig(response_mime_type="application/json", response_schema=lesson.LessonResult)
+        assert gemini.MOCK
+
+        kind = lambda p: watcher.kind_of(Path(p), Path(p))  # noqa: E731
+        assert kind("ONL/buoi-hoc/a.mp4") == "lesson" and kind("onl/buoi-hoc/a.jpg") == "grammar"
+        assert {kind(p) for p in ("onl/a.mp4", "k1.1/buoi-hoc/a.mp4", "a.mp4", "buoi-hoc/a.mp4")} == {"speaking"}
+    finally:
+        classes_store.write_all([{"name": n} for n in db.DEFAULT_CLASSES])
+
+
 def test_drive_sync():
     """Hai máy (hai DB) dùng chung một thư mục thay cho Google Drive. Cần rclone trong PATH."""
     import json

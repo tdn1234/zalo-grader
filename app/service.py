@@ -16,11 +16,12 @@ import os
 import time
 from contextlib import asynccontextmanager
 from datetime import datetime
+from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from fastapi.concurrency import run_in_threadpool
 
-from . import db, gemini, grammar, qwen, speaking, stats
+from . import db, gemini, grammar, lesson, qwen, speaking, stats
 
 log = logging.getLogger("service")
 VN_TZ = ZoneInfo("Asia/Ho_Chi_Minh")
@@ -117,6 +118,8 @@ def get_choice() -> str:
 
 def get_provider(kind: str = "grammar") -> str:
     """Provider thật (gemini / alibaba) dùng cho loại bài này."""
+    if kind == "lesson":   # buổi học dài: luôn Gemini (Qwen chưa thử với audio dài, chỉ chờ 60 giây)
+        return "gemini"
     return CHOICES[_choice][1 if kind == "speaking" else 2]
 
 
@@ -130,13 +133,15 @@ def set_provider(c: str) -> str:
     return _choice
 
 
-async def _call(provider: str, kind: str, data: bytes, filename: str, answer: str, rotate: int | None = None):
+async def _call(provider: str, kind: str, data: bytes | Path, filename: str, answer: str, rotate: int | None = None):
     """Chờ đến lượt rồi gọi AI. Trả về (ảnh hoặc None, kết quả, usage, thời gian chấm ms)."""
     image = None
     async with _slot(lambda: _lane(provider)):
         started = time.monotonic()
         if kind == "speaking":
             result, usage = await run_in_threadpool(speaking.grade, data, filename, answer, provider)
+        elif kind == "lesson":
+            result, usage = await run_in_threadpool(lesson.grade, data, answer)
         else:
             image, result, usage = await run_in_threadpool(grammar.grade, data, answer, provider, rotate)
         return image, result, usage, int((time.monotonic() - started) * 1000)
@@ -149,15 +154,16 @@ def _both_failed(ali: gemini.GeminiError, gem: gemini.GeminiError) -> gemini.Gem
     return gemini.GeminiError(f"{ali} Chuyển sang Gemini cũng lỗi: {gem}", code, min(waits, default=None))
 
 
-async def grade(kind: str, data: bytes, filename: str, cls: dict | None, student: str | None = None,
+async def grade(kind: str, data: bytes | Path, filename: str, cls: dict | None, student: str | None = None,
                 force: bool = False, provider: str | None = None, rotate: int | None = None) -> tuple[dict, bool]:
     """Chấm một file bằng AI đang chọn. Trả về (dòng results, cached). Ném ValueError / gemini.GeminiError.
+    data: nội dung file; bài "lesson" là đường dẫn file trên đĩa.
     student: None = không rõ (giữ tên đã lưu khi lấy từ cache), "" = giáo viên chọn "Không tên".
     rotate: số độ xoay ảnh do giáo viên chọn, None = tự nhận ra (chỉ bài ngữ pháp)."""
     provider = provider or get_provider(kind)
     answer = cls[db.ANSWER_FIELD[kind]].strip() if cls else ""
     class_name = cls["name"] if cls else ""
-    file_hash = db.sha256(data)
+    file_hash = await run_in_threadpool(db.sha256, data)
 
     def cached(p: str) -> dict | None:  # cache riêng theo AI: đổi AI thì chấm mới để so sánh được
         row = None if force else db.find_cached(kind, file_hash, db.answer_hash(answer), p)

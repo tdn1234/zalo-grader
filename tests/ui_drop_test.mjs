@@ -811,6 +811,74 @@ await page.unroute('**/api/sync');
 await page.reload();
 await page.waitForFunction(() => classes.length > 0);
 
+// ---- tab Offline / Online ----
+await page.request.post(BASE + '/api/classes', { data: { name: 'Lop DA' } });   // có sẵn rồi thì thôi
+await page.request.put(BASE + '/api/classes/Lop%20DA', { data: { students: 'Offa' } });
+await page.reload();
+await page.waitForFunction(() => classes.length > 0);
+const tabOn = () => page.$eval('#tabs .on', b => b.dataset.mode);
+const clsNames = () => page.$$eval('#clsSel option', o => o.map(x => x.value).filter(Boolean));
+check('mở trang: tab Offline', await tabOn() === 'offline' && (await clsNames()).includes('Lop DA'));
+await page.selectOption('#clsSel', 'Lop DA');
+await page.click('#tabs [data-mode=online]');
+check('tab Online: chưa có lớp, không lẫn lớp offline', await tabOn() === 'online' && (await clsNames()).length === 0);
+if (await page.$eval('#clsPanel', p => p.hidden)) await page.click('#clsMgrToggle');
+await page.fill('#clsNew', 'On UI'); await page.press('#clsNew', 'Enter');
+await page.waitForFunction(() => classes.some(c => c.name === 'On UI'));
+await page.fill('#stuList', 'Ona\nOnb'); await page.click('#stuSave');
+await page.waitForFunction(() => /2 HS/.test(document.querySelector('#clsSumBar').textContent));
+await page.click('#clsClose');
+await page.click('#stuInp');
+const onSug = await page.$$eval('#acBox div', d => d.map(x => x.textContent));
+check('tab Online: chỉ gợi ý học sinh online', onSug.some(t => /Ona/.test(t)) && !onSug.some(t => /Offa/.test(t)), onSug.join('|'));
+await page.click('#acBox div:has-text("Ona")');
+check('chọn học sinh online thì tự chọn lớp online, tiêu đề ghi online', await page.inputValue('#clsSel') === 'On UI' && /\(online\)/.test(await page.title()), await page.title());
+await addImage('online.png');
+await page.click('#startBtn');
+await page.waitForFunction(() => document.querySelector('#cards .card')?._state === 'done', null, { timeout: 15000 });
+await page.screenshot({ path: path.join(process.env.SHOT_DIR || tmp, 'online.png') });
+await page.click('#clear');
+await page.setInputFiles('#picker', { name: 'ngan.wav', mimeType: 'audio/wav', buffer: wav(3) });
+check('tab Online: video chấm kiểu video ngắn', await page.textContent('#cards .card .tag') === 'Phát âm');
+await page.click('#clear');
+await page.click('#tabs [data-mode=lesson]');
+check('tab Buổi học: dùng chung lớp với tab Online, giữ lớp + học sinh đang chọn', await tabOn() === 'lesson' && (await clsNames()).join() === 'On UI'
+  && await page.inputValue('#clsSel') === 'On UI' && await page.inputValue('#stuInp') === 'Ona' && /\(buổi học\)/.test(await page.title()), await page.title());
+await page.setInputFiles('#picker', { name: 'buoi-hoc.wav', mimeType: 'audio/wav', buffer: wav(5) });
+await page.click('#startBtn');
+await page.waitForSelector('#cards .card .issues', { timeout: 15000 });
+check('tab Buổi học: video chấm kiểu buổi học, có mốc thời gian', await page.textContent('#cards .card .tag.k-lesson') === 'Buổi học online'
+  && (await page.$$eval('#cards .ts', b => b.map(x => x.textContent))).join() === '▶ 00:01' && !(await page.inputValue('#cards .msg')).includes('00:01'));
+await page.click('#cards .ts');
+await page.waitForFunction(() => { const a = document.querySelector('#cards audio'); return !a.paused || a.currentTime > 0; });
+check('buổi học: có ô Chọn để copy nhận xét', await page.$eval('#cards .card .pick', p => !p.hidden));
+await page.screenshot({ path: path.join(process.env.SHOT_DIR || tmp, 'lesson.png') });
+page.once('dialog', d => d.dismiss());
+await page.click('#tabs [data-mode=offline]');
+check('đổi tab khi còn bài: hỏi, bấm Huỷ thì giữ nguyên', await tabOn() === 'lesson' && await cards() === 1);
+page.once('dialog', d => d.accept());
+await page.click('#tabs [data-mode=offline]');
+check('đổi tab: xoá bài trên màn hình, về lại lớp offline đã chọn, tên để trống', await tabOn() === 'offline' && await cards() === 0
+  && await page.inputValue('#clsSel') === 'Lop DA' && await page.inputValue('#stuInp') === '');
+await page.evaluate(() => { document.querySelector('#history').open = true; });
+await page.selectOption('#hGroup', 'online');
+await page.waitForFunction(() => { const r = [...document.querySelectorAll('#hBody tr[data-id]')]; return r.length === 2 && r.every(x => /On UI/.test(x.textContent)); });
+check('lịch sử lọc Online: chỉ bài và lớp online', (await page.$$eval('#hClass option', o => o.map(x => x.textContent))).join('|') === 'Tất cả lớp|On UI');
+await page.click('#tabs [data-mode=lesson]');
+check('từ Offline sang Buổi học: nhớ lớp online đã chọn', await page.inputValue('#clsSel') === 'On UI');
+await page.click('#tabs [data-mode=offline]');
+await page.click('#hBody tr:last-child .h-open');
+await page.waitForSelector('#cards .card canvas');
+check('mở bài online từ tab Offline: card vẫn ghi lớp online', await page.$eval('#cards .card .card-cls', s => s.selectedOptions[0].textContent) === 'On UI');
+await page.click('#clear');
+await page.selectOption('#hGroup', '');
+await page.evaluate(() => { document.querySelector('#history').open = false; });
+await page.click('#tabs [data-mode=online]');
+await page.waitForTimeout(300);
+await page.reload();
+await page.waitForFunction(() => classes.length > 0);
+check('tải lại trang khi đang ở tab Online: luôn về Offline', await tabOn() === 'offline' && await page.inputValue('#clsSel') === 'Lop DA');
+
 // ---- trang thống kê: theo lớp, học sinh, tháng, VND + USD ----
 await page.request.put(BASE + '/api/prices/mock', { data: { provider: 'gemini', input_per_m: 1.5, output_per_m: 9 } });
 const sp = await ctx.newPage();
@@ -827,6 +895,10 @@ check('thống kê: sắp xếp theo cột', callsCol.every((v, i) => !i || v <=
 await sp.click('#months tbody tr[data-month]');
 await sp.waitForFunction(() => /Tháng/.test(document.querySelector('#periodLbl').textContent));
 check('thống kê: bấm một tháng thì xem chi tiết tháng đó', /^\d{4}-\d{2}$/.test(await sp.inputValue('#days')) && !!(await sp.$('#months tr.sel')) && !!(await sp.$('#classes tr.cls')));
+await sp.selectOption('#group', 'online');
+await sp.waitForFunction(() => { const r = [...document.querySelectorAll('#classes tr.cls')]; return r.length === 1 && r[0].dataset.id === 'On UI'; });
+check('thống kê: lọc Online chỉ còn lớp online', /💻/.test(await sp.textContent('#classes tr.cls')));
+await sp.selectOption('#group', '');
 await sp.screenshot({ path: path.join(process.env.SHOT_DIR || tmp, 'stats.png'), fullPage: true });
 await sp.close();
 

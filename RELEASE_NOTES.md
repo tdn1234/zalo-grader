@@ -3,6 +3,25 @@
 Cách đánh số: `MAJOR.MINOR.PATCH`. Thêm tính năng thì tăng số giữa (1.1.0), chỉ sửa lỗi thì tăng số cuối (1.0.1).
 Mỗi lần lên bản: sửa file `VERSION` và thêm mục mới **lên đầu** file này. App hiện số version ở đầu trang, bấm vào để xem file này.
 
+## 1.13.0 (27/12/2026)
+
+- **Tab 🎧 Buổi học online**: dùng chung lớp, học sinh và đáp án với tab Online, nhưng video được chấm theo kiểu buổi học dài. Tab Online vẫn chấm video ngắn như tab Offline.
+- Tab này nhận video 15-20 phút (tối đa 40 phút, 1 GB) có cả giọng giáo viên và học sinh. AI chỉ đánh giá phát âm của học sinh, nhắc tối đa 5-10 lỗi.
+- Mỗi lỗi có **mốc thời gian**, bấm vào để nghe lại đúng đoạn đó. AI có thể nhầm giọng giáo viên với học sinh, nên nghe lại trước khi gửi. Nhận xét gửi Zalo không ghi mốc thời gian.
+- Cách đánh giá **tách riêng** với video ngắn: sửa bên này không ảnh hưởng bên kia. Video ngắn vẫn chấm như cũ.
+- Thư mục theo dõi: để video buổi học vào `<lớp online>/buoi-hoc/`. Để ngoài thư mục đó thì chấm như video ngắn.
+- Buổi học dài luôn chấm bằng Gemini và tốn nhiều token hơn video ngắn (20 phút khoảng 38.000 token âm thanh).
+- Đây là bản đầu, **chưa thử với video buổi học thật**.
+
+## 1.12.0 (27/12/2026)
+
+- **Tab Offline / Online** ở đầu trang. Lớp online có danh sách lớp, học sinh và đáp án riêng; mọi tính năng chấm bài dùng giống nhau. Mở trang luôn vào tab Offline.
+- Đang ở tab nào thì thêm, sửa lớp và học sinh của tab đó trong "Lớp & học sinh". Tên lớp online phải khác tên lớp offline.
+- Đổi tab khi còn bài trên màn hình thì app hỏi rồi xoá các bài đó, để không ghi nhầm học sinh. Kết quả đã chấm vẫn có trong lịch sử.
+- **Lịch sử** và **Thống kê** có bộ lọc Offline / Online.
+- Thư mục theo dõi: tạo thư mục con theo tên lớp online như lớp thường.
+- Dùng nhiều máy: cập nhật app trên **mọi máy** trước khi sửa danh sách lớp. Bản cũ lưu lại danh sách sẽ biến lớp online thành offline.
+
 ## 1.11.0 (27/12/2026)
 
 - **Đồng bộ Google Drive bằng tay**: app chỉ tự tải đáp án và thống kê về **một lần khi khởi động**. Sau đó bạn tự bấm ô trạng thái cạnh nút "Sửa đáp án" (hoặc "Đồng bộ ngay" ở trang Thống kê) để tải về và đẩy lên. Chấm bài và sửa đáp án không còn phải chờ Google Drive.

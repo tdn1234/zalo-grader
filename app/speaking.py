@@ -29,11 +29,11 @@ class SpeakingResult(BaseModel):
     message: str
 
 
-def error_range() -> tuple[int, int]:
-    """Khoảng số lỗi tối đa (SPEAKING_MIN_ERRORS, SPEAKING_MAX_ERRORS trong .env). Điền sai thì cảnh báo, không làm hỏng app."""
+def error_range(prefix: str = "SPEAKING", low: int = 2, high: int = 5) -> tuple[int, int]:
+    """Khoảng số lỗi tối đa (<prefix>_MIN_ERRORS, <prefix>_MAX_ERRORS trong .env). Điền sai thì cảnh báo, không làm hỏng app."""
     log = logging.getLogger("speaking")
     values = []
-    for name, default in (("SPEAKING_MIN_ERRORS", 2), ("SPEAKING_MAX_ERRORS", 5)):
+    for name, default in ((f"{prefix}_MIN_ERRORS", low), (f"{prefix}_MAX_ERRORS", high)):
         raw = os.getenv(name, "").strip()
         try:
             value = int(raw) if raw else default
@@ -46,7 +46,7 @@ def error_range() -> tuple[int, int]:
         values.append(value)
     low, high = values
     if low > high:
-        log.warning("SPEAKING_MIN_ERRORS=%d lớn hơn SPEAKING_MAX_ERRORS=%d, tự đổi chỗ", low, high)
+        log.warning("%s_MIN_ERRORS=%d lớn hơn %s_MAX_ERRORS=%d, tự đổi chỗ", prefix, low, prefix, high)
         low, high = high, low
     return low, high
 

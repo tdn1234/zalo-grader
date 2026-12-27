@@ -2,6 +2,7 @@
 
 - Tên lớp là ID (không phân biệt hoa thường). Không lưu đáp án ở đây (đáp án ở DB, bảng class_answers).
 - Học sinh lưu bằng nickname: mỗi dòng chỉ giữ TỪ ĐẦU TIÊN ("Bin Nguyễn" -> "Bin"), không có tên trùng trong một lớp.
+- Lớp online có thêm "type": "online" (tab Online trên giao diện), lớp offline không ghi gì. Tên lớp không được trùng giữa hai loại.
 - Mỗi lần đọc đều so mtime/kích thước file: file đổi (git pull, sửa tay) thì nạp lại toàn bộ, thay hẳn dữ liệu cũ.
 - Ghi file tạm rồi đổi tên (không bao giờ để file ghi dở), sắp xếp lớp tự nhiên để diff git gọn.
 """
@@ -14,6 +15,7 @@ from pathlib import Path
 
 CLASSES_FILE = Path(os.getenv("CLASSES_FILE") or Path(__file__).resolve().parent.parent / "lop-hoc" / "classes.json")
 VERSION = 1
+OFFLINE, ONLINE = "offline", "online"
 
 _lock = threading.RLock()
 _cache: dict = {"sig": None, "path": None, "classes": []}
@@ -92,7 +94,8 @@ def _parse(text: str) -> list[dict]:
         seen.add(name.lower())
         st = it.get("students") or []
         st = st.splitlines() if isinstance(st, str) else [str(s) for s in st]
-        out.append({"name": name, "students": [" ".join(s.split()) for s in st if s.strip()]})
+        out.append({"name": name, "type": ONLINE if it.get("type") == ONLINE else OFFLINE,
+                    "students": [" ".join(s.split()) for s in st if s.strip()]})
     return sorted(out, key=lambda c: natural_key(c["name"]))
 
 
@@ -114,7 +117,8 @@ def _load() -> list[dict]:
 
 def _write(classes: list[dict]) -> None:
     classes = sorted(classes, key=lambda c: natural_key(c["name"]))
-    data = {"version": VERSION, "classes": [{"name": c["name"], "students": list(c["students"])} for c in classes]}
+    data = {"version": VERSION, "classes": [
+        {"name": c["name"], **({"type": ONLINE} if c["type"] == ONLINE else {}), "students": list(c["students"])} for c in classes]}
     text = json.dumps(data, ensure_ascii=False, indent=2) + "\n"
     folder = CLASSES_FILE.parent
     folder.mkdir(parents=True, exist_ok=True)
@@ -138,11 +142,19 @@ def _write(classes: list[dict]) -> None:
 
 
 def _copy(c: dict) -> dict:
-    return {"name": c["name"], "students": list(c["students"])}
+    return {"name": c["name"], "type": c["type"], "students": list(c["students"])}
+
+
+def _exists_msg(c: dict) -> str:
+    return f"Lớp {c['name']} đã tồn tại ở tab {'Online' if c['type'] == ONLINE else 'Offline'}. Hãy đặt tên khác."
 
 
 def list_classes() -> list[dict]:
     return [_copy(c) for c in _load()]
+
+
+def online_names() -> list[str]:
+    return [c["name"] for c in _load() if c["type"] == ONLINE]
 
 
 def get(name: str) -> dict | None:
@@ -153,17 +165,20 @@ def get(name: str) -> dict | None:
 def write_all(classes: list[dict]) -> None:
     """Ghi đè toàn bộ (dùng khi chuyển dữ liệu từ DB cũ hoặc tạo file lần đầu)."""
     with _lock:
-        _write([{"name": check_class_name(c["name"]), "students": normalize_students(c.get("students") or [], strict=False)}
+        _write([{"name": check_class_name(c["name"]), "type": c.get("type") or OFFLINE, "students": normalize_students(c.get("students") or [], strict=False)}
                 for c in classes])
 
 
-def create(name: str) -> dict:
+def create(name: str, type: str = OFFLINE) -> dict:
     name = check_class_name(name)
+    if type not in (OFFLINE, ONLINE):
+        raise ValueError("Loại lớp không hợp lệ.")
     with _lock:
         classes = _load()
-        if any(c["name"].lower() == name.lower() for c in classes):
-            raise ValueError(f"Lớp {name} đã tồn tại.")
-        _write([*classes, {"name": name, "students": []}])
+        same = next((c for c in classes if c["name"].lower() == name.lower()), None)
+        if same:
+            raise ValueError(_exists_msg(same))
+        _write([*classes, {"name": name, "type": type, "students": []}])
     return get(name)
 
 
@@ -174,8 +189,9 @@ def rename(old: str, new: str) -> dict:
         cur = next((c for c in classes if c["name"].lower() == old.strip().lower()), None)
         if cur is None:
             raise KeyError(old)
-        if new.lower() != cur["name"].lower() and any(c["name"].lower() == new.lower() for c in classes):
-            raise ValueError(f"Lớp {new} đã tồn tại.")
+        same = next((c for c in classes if c is not cur and c["name"].lower() == new.lower()), None)
+        if same:
+            raise ValueError(_exists_msg(same))
         cur["name"] = new
         _write(classes)
     return get(new)

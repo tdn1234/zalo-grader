@@ -5,7 +5,7 @@ from collections import defaultdict
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
-from . import db
+from . import classes_store, db
 
 GEMINI_PAID = os.getenv("GEMINI_PAID", "0") == "1"  # 1 = key chính GEMINI_API_KEY cũng đã bật trả phí
 # Lượt chấm bằng key trả phí dự phòng (grading_stats.paid = 1) luôn tính tiền thật.
@@ -96,12 +96,17 @@ def by_month(rows: list[dict], prices: dict) -> list[dict]:
     return [{"month": m, **_sum(rs, prices)} for m, rs in sorted(groups.items(), reverse=True)]
 
 
-def compute(days: int = 30, kind: str = "", month: str = "") -> dict:
+def compute(days: int = 30, kind: str = "", month: str = "", group: str = "") -> dict:
+    """group: "online" = các lớp online, "offline" = còn lại (kể cả không có lớp, lớp đã xoá), "" = tất cả."""
     iso = lambda d: d.strftime("%Y-%m-%dT%H:%M:%SZ")  # noqa: E731
     now = datetime.now(timezone.utc)
     since, until = month_range(month) if month else (now - timedelta(days=days), None)
     prices = {p["model"]: p for p in db.list_prices()}
     year = db.stats_rows(iso(now - timedelta(days=db.STATS_DAYS)), kind)
+    online = {n.lower() for n in classes_store.online_names()}
+    is_online = lambda name: (name or "").lower() in online  # noqa: E731
+    if group:
+        year = [r for r in year if is_online(r["class_name"]) == (group == classes_store.ONLINE)]
     rows = [r for r in year if r["created_at"] >= iso(since) and (not until or r["created_at"] < iso(until))]
     calls = db.model_usage_since((since - timedelta(days=0 if month else 1)).strftime("%Y-%m-%d"),
                                  until.strftime("%Y-%m-%d") if until else "9999")
@@ -132,7 +137,7 @@ def compute(days: int = 30, kind: str = "", month: str = "") -> dict:
                                                    if avg_cost is not None else None),
             "paid_count": n_paid,
             "paid_cost_total": sum(x for x in costs if x) if avg_cost is not None else None,
-            "monthly_estimate": avg_cost * DAILY_ITEMS * 30 if avg_cost is not None and k != ANSWER else None,
+            "monthly_estimate": avg_cost * DAILY_ITEMS * 30 if avg_cost is not None and k not in (ANSWER, "lesson") else None,
             "free_tier": free and not n_paid,
             "calls_ok": c.get("ok", 0), "calls_fail": c.get("fail", 0),
             "fail_rate": (c.get("fail", 0) / total_calls) if total_calls else None,
@@ -158,6 +163,7 @@ def compute(days: int = 30, kind: str = "", month: str = "") -> dict:
             "avg_latency_s": sum((m["avg_latency_s"] or 0) * m["count"] for m in graded) / n if n else None,
             "message_edited_rate": sum(m["message_edited_rate"] * m["count"] for m in graded) / n if n else None,
         })
-    return {"days": days, "month": month, "kind": kind, "classes": by_class(rows, prices), "total": _sum(rows, prices),
+    classes = [{**c, "online": is_online(c["class_name"])} for c in by_class(rows, prices)]
+    return {"days": days, "month": month, "kind": kind, "group": group, "classes": classes, "total": _sum(rows, prices),
             "months": by_month(year, prices), "usd_vnd": float(db.get_setting("usd_vnd", str(DEFAULT_USD_VND))), "daily_items": DAILY_ITEMS, "gemini_paid": GEMINI_PAID,
             "models": models, "providers": providers}

@@ -31,7 +31,7 @@ DEFAULT_PRICES = [
     ("qwen3-vl-flash", "alibaba", 0.05, 0.40, None, "Singapore, yêu cầu dưới 32K token"),
 ]
 DEFAULT_CLASSES = ["k1.1", "k2.1", "k2.2", "k3.1", "k3.2", "k4.1", "k4.2", "k5", "k6.1", "k6.2", "k7"]
-ANSWER_FIELD = {"speaking": "speaking_answer", "grammar": "grammar_answer"}
+ANSWER_FIELD = {"speaking": "speaking_answer", "lesson": "speaking_answer", "grammar": "grammar_answer"}
 ANSWER_AT = {"speaking_answer": "speaking_at", "grammar_answer": "grammar_at"}  # cột ghi lúc sửa từng loại đáp án
 
 SCHEMA = """
@@ -45,7 +45,7 @@ CREATE TABLE IF NOT EXISTS class_answers (  -- đáp án mới nhất của mỗ
 );
 CREATE TABLE IF NOT EXISTS results (
     id INTEGER PRIMARY KEY,
-    kind TEXT NOT NULL,              -- speaking | grammar
+    kind TEXT NOT NULL,              -- speaking | lesson (buổi học dài, lớp online) | grammar
     file_hash TEXT NOT NULL,         -- sha256 file gốc
     answer_hash TEXT NOT NULL,       -- sha256 đáp án đã dùng ('' nếu không có)
     class_name TEXT NOT NULL DEFAULT '',
@@ -83,7 +83,7 @@ CREATE TABLE IF NOT EXISTS grading_stats (   -- số liệu so sánh model, gi�
     created_at TEXT NOT NULL,
     provider TEXT NOT NULL,
     model TEXT NOT NULL,
-    kind TEXT NOT NULL,                           -- speaking | grammar | answer (đọc đáp án từ ảnh để lưu cho lớp)
+    kind TEXT NOT NULL,                           -- speaking | lesson | grammar | answer (đọc đáp án từ ảnh để lưu cho lớp)
     latency_ms INTEGER NOT NULL,
     input_tokens INTEGER NOT NULL DEFAULT 0,
     output_tokens INTEGER NOT NULL DEFAULT 0,
@@ -263,7 +263,10 @@ def _migrate_classes(con) -> None:
     con.execute("DROP TABLE classes")
 
 
-def sha256(data: bytes | str) -> str:
+def sha256(data: bytes | str | Path) -> str:
+    if isinstance(data, Path):   # video buổi học: đọc từng phần, không nạp cả file vào bộ nhớ
+        with data.open("rb") as f:
+            return hashlib.file_digest(f, "sha256").hexdigest()
     if isinstance(data, str):
         data = data.encode()
     return hashlib.sha256(data).hexdigest()
@@ -275,7 +278,7 @@ def answer_hash(answer: str) -> str:
 
 
 # ---------- lớp (JSON, classes_store) + đáp án (DB) ----------
-# Lớp trả về cho API/service: {"id": tên lớp, "name", "students": "mỗi dòng một tên", "speaking_answer", "grammar_answer", "updated_at"}
+# Lớp trả về cho API/service: {"id": tên lớp, "name", "type": "offline"/"online", "students": "mỗi dòng một tên", "speaking_answer", "grammar_answer", "updated_at"}
 def _answers() -> dict[str, dict]:
     with _conn() as con:
         return {r["name"].lower(): dict(r) for r in con.execute("SELECT * FROM class_answers")}
@@ -283,7 +286,7 @@ def _answers() -> dict[str, dict]:
 
 def _merge(c: dict, ans: dict | None) -> dict:
     ans = ans or {}
-    return {"id": c["name"], "name": c["name"], "students": "\n".join(c["students"]),
+    return {"id": c["name"], "name": c["name"], "type": c["type"], "students": "\n".join(c["students"]),
             "speaking_answer": ans.get("speaking_answer", ""), "grammar_answer": ans.get("grammar_answer", ""),
             "updated_at": ans.get("updated_at", "")}
 
@@ -305,8 +308,8 @@ def get_class_by_name(name: str) -> dict | None:
 get_class = get_class_by_name   # tên lớp chính là ID
 
 
-def create_class(name: str) -> dict:
-    c = classes_store.create(name)
+def create_class(name: str, type: str = classes_store.OFFLINE) -> dict:
+    c = classes_store.create(name, type)
     return get_class_by_name(c["name"])
 
 
@@ -499,7 +502,8 @@ def delete_result(result_id: int) -> bool:
         return ok
 
 
-def history(kind: str = "", class_name: str = "", q: str = "", limit: int = 200) -> list[dict]:
+def history(kind: str = "", class_name: str = "", q: str = "", limit: int = 200, group: str = "") -> list[dict]:
+    """group: "online" = bài của các lớp online, "offline" = còn lại (kể cả không chọn lớp), "" = tất cả."""
     sql = "SELECT id, kind, class_name, student, filename, answer != '' AS has_answer, result, usage, provider, " \
           "created_at " \
           "FROM results WHERE created_at >= ?"
@@ -508,6 +512,10 @@ def history(kind: str = "", class_name: str = "", q: str = "", limit: int = 200)
         sql += " AND kind = ?"; args.append(kind)
     if class_name:
         sql += " AND class_name = ?"; args.append(class_name)
+    if group:
+        names = classes_store.online_names()
+        sql += f" AND class_name COLLATE NOCASE {'' if group == classes_store.ONLINE else 'NOT '}IN ({', '.join('?' * len(names))})"
+        args += names
     if q.strip():
         sql += " AND (student LIKE ? OR filename LIKE ?)"; args += [f"%{q.strip()}%"] * 2
     sql += " ORDER BY id DESC LIMIT ?"; args.append(limit)
@@ -517,7 +525,7 @@ def history(kind: str = "", class_name: str = "", q: str = "", limit: int = 200)
     for r in rows:
         d = dict(r)
         res = json.loads(d.pop("result"))
-        d["summary"] = (res.get("transcript") if d["kind"] == "speaking"
+        d["summary"] = (res.get("transcript") if d["kind"] == "speaking" else res.get("summary") if d["kind"] == "lesson"
                         else (f"{res.get('task_summary', '')} · {len(res['corrections'])} lỗi" if res.get("corrections") else "✓ Không có lỗi"))
         d["has_answer"] = bool(d["has_answer"])
         usage = json.loads(d.pop("usage") or "{}") or {}

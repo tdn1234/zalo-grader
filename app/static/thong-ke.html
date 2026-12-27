@@ -79,8 +79,10 @@
   <div class="filters">
     <label>Thời gian:
       <select id="days"><optgroup label="Gần đây"><option value="7">7 ngày</option><option value="30" selected>30 ngày</option><option value="90">90 ngày</option><option value="365">1 năm</option></optgroup><optgroup label="Theo tháng" id="monthOpts"></optgroup></select></label>
+    <label>Học sinh:
+      <select id="group"><option value="">Tất cả</option><option value="offline">Offline</option><option value="online">Online</option></select></label>
     <label>Loại bài:
-      <select id="kind"><option value="">Tất cả</option><option value="speaking">Phát âm</option><option value="grammar">Ngữ pháp</option></select></label>
+      <select id="kind"><option value="">Tất cả</option><option value="speaking">Phát âm</option><option value="lesson">Buổi học online</option><option value="grammar">Ngữ pháp</option></select></label>
     <label title="Dùng để đổi chi phí sang tiền Việt">Tỷ giá 1 USD = <input type="number" id="rate" min="1000" step="50"> đ</label>
     <span class="muted" id="info"></span>
   </div>
@@ -138,7 +140,7 @@ const $ = (s, el = document) => el.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const P = { gemini: 'Gemini', alibaba: 'Alibaba Qwen' };
 const COLOR = p => p === 'alibaba' ? 'var(--series-alibaba)' : 'var(--series-gemini)';
-const KIND = k => ({ speaking: 'phát âm', answer: 'đọc đáp án' }[k] || 'ngữ pháp');
+const KIND = k => ({ speaking: 'phát âm', lesson: 'buổi học online', answer: 'đọc đáp án' }[k] || 'ngữ pháp');
 const num = (v, d = 0) => v == null ? '—' : Number(v).toLocaleString('vi-VN', { minimumFractionDigits: d, maximumFractionDigits: d });
 const usd = v => v == null ? '—' : v === 0 ? '0 USD' : (v < 0.01 ? v.toFixed(5) : v < 1 ? v.toFixed(4) : v.toFixed(2)) + ' USD';
 let rate = 26000;
@@ -186,7 +188,7 @@ function renderClasses() {
   $('#classes').innerHTML = `<thead><tr><th data-sort="">Lớp / học sinh</th>${heads(true)}</tr></thead><tbody>` +
     (s.classes.length ? sorted(s.classes).map(c => {
       const id = String(c.class_name), on = openCls.has(id);
-      return `<tr class="cls" data-id="${esc(id)}"><td>${on ? '▾' : '▸'} ${esc(className(c.class_name))}</td>${cells(c)}</tr>` +
+      return `<tr class="cls" data-id="${esc(id)}"><td>${on ? '▾' : '▸'} ${c.online ? '💻 ' : ''}${esc(className(c.class_name))}</td>${cells(c)}</tr>` +
         (on ? sorted(c.students).map(x => `<tr class="stu"><td>${esc(studentName(x.student))}</td>${cells(x)}</tr>`).join('') +
           (c.answers ? `<tr class="stu"><td class="muted">💾 Lưu đáp án</td>${cells(c.answers)}</tr>` : '') : '');
     }).join('') + `<tr class="total"><td>Tổng cộng</td>${cells(s.total)}</tr>`
@@ -224,10 +226,10 @@ $('#rate').onchange = async e => {
 };
 
 async function load() {
-  const period = $('#days').value, kind = $('#kind').value, month = period.includes('-') ? period : '';
+  const period = $('#days').value, kind = $('#kind').value, group = $('#group').value, month = period.includes('-') ? period : '';
   let s;
-  try { s = await api(`/api/stats?${month ? 'month=' + month : 'days=' + period}&kind=${kind}`); } catch (e) { toast(e.message); return; }
-  if (period !== $('#days').value || kind !== $('#kind').value) return;   // đã đổi bộ lọc trong lúc chờ
+  try { s = await api(`/api/stats?${month ? 'month=' + month : 'days=' + period}&kind=${kind}&group=${group}`); } catch (e) { toast(e.message); return; }
+  if (period !== $('#days').value || kind !== $('#kind').value || group !== $('#group').value) return;   // đã đổi bộ lọc trong lúc chờ
   last = s; rate = s.usd_vnd;
   $('#rate').value = rate;
   $('#periodLbl').textContent = '· ' + (month ? monthName(month) : $('#days').selectedOptions[0].textContent + ' gần đây');
@@ -259,7 +261,7 @@ async function load() {
       <td>${m.fail_rate == null ? '—' : `${pct(m.fail_rate)} (${m.calls_fail}/${m.calls_ok + m.calls_fail})`}</td>
       <td>${m.avg_corrections == null ? '—' : num(m.avg_corrections, 1)}</td><td>${pct(m.unchecked_rate)}</td><td>${pct(m.answer_changed_rate)}</td><td>${pct(m.message_edited_rate)}</td></tr>`).join('')
       : '<tr><td colspan="16" class="l muted">Chưa có bài nào được chấm trong khoảng này.</td></tr>') +
-    `</tbody><tfoot><tr><td colspan="16" class="l muted">* Ước tính nếu chấm ${s.daily_items} bài/ngày bằng model này. "Gọi lỗi" tính mọi lần gọi model (kể cả hết lượt), cả hai loại bài.</td></tr></tfoot>`;
+    `</tbody><tfoot><tr><td colspan="16" class="l muted">* Ước tính nếu chấm ${s.daily_items} bài/ngày bằng model này. "Gọi lỗi" tính mọi lần gọi model (kể cả hết lượt), mọi loại bài, cả offline lẫn online.</td></tr></tfoot>`;
 }
 
 async function loadPrices() {
@@ -287,7 +289,7 @@ async function loadPrices() {
   });
 }
 
-$('#days').onchange = $('#kind').onchange = load;
+$('#days').onchange = $('#kind').onchange = $('#group').onchange = load;
 load(); loadPrices();
 
 // ---------- đồng bộ Google Drive: gộp số liệu các máy ----------

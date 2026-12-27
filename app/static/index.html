@@ -136,9 +136,11 @@
   .card-head select.card-cls:disabled { opacity:1; appearance:none; background:#f9fafb; }
   #counter { white-space:nowrap; }
   /* Nhãn loại bài */
-  .tag.k-grammar, .tag.k-speaking { font-size:13px; font-weight:600; padding:3px 10px; }
+  .tag.k-grammar, .tag.k-speaking, .tag.k-lesson { font-size:13px; font-weight:600; padding:3px 10px; }
   .tag.k-grammar { background:#f4ebff; color:#6941c6; }
   .tag.k-speaking { background:#dcfae6; color:#067647; }
+  .tag.k-lesson { background:#cff9fe; color:#0e7090; }
+  .ts { padding:1px 8px; font-size:13px; font-weight:600; font-variant-numeric:tabular-nums; color:#0e7090; border-color:#67e3f9; }
   /* Nút có màu riêng để dễ phân biệt */
   button.retry { background:#fffaeb; border-color:#f79009; color:#b54708; font-weight:600; }
   button.retry:hover { background:#fef0c7; }
@@ -180,6 +182,11 @@
   #chCmdBox { display:flex; gap:8px; align-items:center; background:#101828; border-radius:8px; padding:10px 12px; }
   #chCmdBox[hidden] { display:none; }
   #chCmd { flex:1; color:#fff; font-size:13px; overflow-wrap:anywhere; user-select:all; }
+  .tabs { display:flex; gap:6px; margin:0 0 10px; }
+  .tabs button { padding:9px 20px; font-size:16px; font-weight:700; border-radius:10px; color:var(--muted); }
+  .tabs button.on { color:#fff; background:#1d4ed8; border-color:#1d4ed8; }
+  .tabs button.on[data-mode=online] { background:#7c3aed; border-color:#7c3aed; }
+  .tabs button.on[data-mode=lesson] { background:#0e7090; border-color:#0e7090; }
   .toolbar { flex-wrap:wrap; justify-content:flex-end; }
   .toolbar #tokens { flex:1 1 280px; }
   .toolbar button { white-space:nowrap; flex:none; }
@@ -219,16 +226,17 @@
   <div class="mdl-pop" id="mdlPop" hidden></div>
 </header>
 <main>
+  <div class="tabs" id="tabs"><button data-mode="offline" class="on">🏫 Offline</button><button data-mode="online" title="Lớp, học sinh và đáp án riêng của các lớp online">💻 Online</button><button data-mode="lesson" title="Video buổi học dài có giáo viên và học sinh, chỉ chấm học sinh. Dùng chung lớp, học sinh và đáp án với tab Online">🎧 Buổi học online</button></div>
   <label class="drop" id="drop">
     <strong>Kéo thả video / ảnh bài làm vào bất kỳ đâu trên trang, hoặc bấm vào đây để chọn file</strong>
-    <small>Video, audio → chấm phát âm · Ảnh, PDF → chấm ngữ pháp (PDF: mỗi trang một bài) · Mỗi file là một bài, có thể chọn nhiều file cùng lúc</small>
+    <small><span id="dropVideo">Video, audio → chấm phát âm</span> · Ảnh, PDF → chấm ngữ pháp (PDF: mỗi trang một bài) · Mỗi file là một bài, có thể chọn nhiều file cùng lúc</small>
     <input type="file" id="picker" multiple accept="video/*,audio/*,image/*,.heic,.heif,.mov,.3gp,.amr,.pdf,application/pdf" hidden>
   </label>
   <div class="cards-zone">
   <div class="sticky-top" id="stickyTop">
   <div class="paid-banner" id="paidBanner" hidden></div>
   <div class="classbar">
-    <label class="big">Lớp: <select id="clsSel"></select></label>
+    <label class="big"><span id="clsLbl">Lớp:</span> <select id="clsSel"></select></label>
     <label class="big">Học sinh: <input type="text" id="stuInp" placeholder="Chọn học sinh (bắt buộc)" title="Đổi ở đây thì tất cả bài kéo thả đổi theo (lớp và tên trên từng bài chỉ để xem)."></label>
     <button id="ansToggle">✎ Sửa đáp án</button>
     <button id="clsMgrToggle">👥 Lớp &amp; học sinh <span class="cls-sum" id="clsSumBar" title="Tổng số lớp và học sinh (học sinh học 2 lớp được đếm ở cả hai lớp)"></span></button>
@@ -292,7 +300,8 @@
   <details class="history" id="history">
     <summary>Lịch sử chấm <span class="muted" id="hInfo"></span></summary>
     <div class="row">
-      <select id="hKind"><option value="">Tất cả loại bài</option><option value="speaking">Phát âm</option><option value="grammar">Ngữ pháp</option></select>
+      <select id="hKind"><option value="">Tất cả loại bài</option><option value="speaking">Phát âm</option><option value="lesson">Buổi học online</option><option value="grammar">Ngữ pháp</option></select>
+      <select id="hGroup"><option value="">Offline + Online</option><option value="offline">Offline</option><option value="online">Online</option></select>
       <select id="hClass"></select>
       <input type="text" id="hQ" placeholder="Tìm tên học sinh / tên file">
       <button id="hReload">Tải lại</button>
@@ -330,7 +339,15 @@ const CONCURRENCY = 5;
 const queue = [];
 let running = 0, total = 0, done = 0;
 let sessionTokens = { input: 0, output: 0, thinking: 0, total: 0 };
-let classes = [];
+// Tab offline / online / lesson (buổi học dài): mọi tính năng dùng chung. Offline và online khác danh sách lớp + học sinh;
+// lesson dùng chung lớp, học sinh, đáp án với online, chỉ khác cách chấm video. Mở trang luôn là Offline.
+let mode = 'offline';
+const classType = () => mode === 'offline' ? 'offline' : 'online';
+let allClasses = [], classes = [];   // classes = các lớp của tab đang mở
+// Loại bài: speaking = video ngắn, lesson = buổi học dài ở tab Buổi học online (giáo viên + học sinh, chỉ chấm học sinh), grammar = ảnh.
+// speaking và lesson chấm tách riêng (prompt, định dạng kết quả, cách hiện).
+const KIND_NAME = { speaking: 'Phát âm', lesson: 'Buổi học online', grammar: 'Ngữ pháp' };
+const lastClassKey = () => classType() === 'online' ? 'lastClassOnline' : 'lastClass';
 let ansDirty = false, ansCls = null, ansBase = { cls: null, s: '', g: '' }, ansTimer, ansChain = Promise.resolve();
 let ansFill = { s: '', g: '' };   // chữ app đã điền vào 2 ô đáp án: ô nào khác đi là ô giáo viên đã sửa
 const LS = {
@@ -424,7 +441,7 @@ $('#clear').addEventListener('click', () => {
 
 // ---------- lớp + đáp án ----------
 const curClass = () => classes.find(c => String(c.id) === String(lastClass));
-const classById = id => classes.find(c => String(c.id) === String(id));
+const classById = id => allClasses.find(c => String(c.id) === String(id));
 const classUrl = c => '/api/classes/' + encodeURIComponent(c.id);   // id = tên lớp
 function classOptions(selected) {
   return '<option value="">— Không chọn lớp —</option>' +
@@ -432,22 +449,53 @@ function classOptions(selected) {
 }
 
 async function loadClasses(renamed = null) {   // renamed = { from, to }: giữ lựa chọn trên card khi đổi tên lớp
-  try { classes = await api('/api/classes'); }
+  try { allClasses = await api('/api/classes'); }
   catch (e) { toast('Không tải được danh sách lớp: ' + e.message); return; }
+  classes = allClasses.filter(c => c.type === classType());
   if (lastClass && !curClass()) setLastClass('');
   $('#clsSel').innerHTML = classOptions(lastClass);
-  const h = $('#hClass'), hv = h.value;
-  h.innerHTML = '<option value="">Tất cả lớp</option>' + classes.map(c => `<option>${esc(c.name)}</option>`).join('');
-  h.value = hv;
+  renderHistoryClasses();
   $$('#cards .card').filter(c => c._source === 'upload').map(c => $('.card-cls', c)).forEach(s => { const v = renamed && s.value === renamed.from ? renamed.to : s.value; s.innerHTML = classOptions(v); });
   fillAnswerPanel();
   renderClsMgr();
   $$('.card').forEach(c => c._updSaveAns?.());
 }
 
+function renderHistoryClasses() {
+  const h = $('#hClass'), hv = h.value, g = $('#hGroup').value;
+  h.innerHTML = '<option value="">Tất cả lớp</option>' + allClasses.filter(c => !g || c.type === g).map(c => `<option>${esc(c.name)}</option>`).join('');
+  h.value = hv;
+  if (h.selectedIndex < 0) h.value = '';
+}
+
+// Đổi tab: xoá bài đang có trên màn hình để không ghi nhầm học sinh / lớp của tab kia (kết quả đã chấm vẫn ở lịch sử)
+function switchMode(next) {
+  if (next === mode) return;
+  if (pdfSplitting > 0) { toast('Đang tách PDF, đợi một chút rồi đổi tab.', 3000); return; }
+  if (!confirmStuDiscard()) return;
+  const n = uploadCards().length;
+  if (n && !confirm(`Đổi tab sẽ xoá ${n} bài trên màn hình${pageBusy() ? ', kể cả bài chưa chấm xong' : ''}. Kết quả đã chấm vẫn có trong lịch sử. Đổi tab?`)) return;
+  saveBeforeSwitch();
+  $('#clear').click();
+  const before = classType();
+  mode = next; stuDirty = false;
+  $$('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.mode === mode));
+  $('#clsLbl').textContent = classType() === 'online' ? 'Lớp online:' : 'Lớp:';
+  $('#dropVideo').textContent = mode === 'lesson' ? 'Video buổi học (tối đa 40 phút) → chỉ chấm phát âm của học sinh, luôn dùng Gemini' : 'Video, audio → chấm phát âm';
+  $('#clsNew').placeholder = classType() === 'online' ? 'Tên lớp online mới, ví dụ on1' : 'Tên lớp mới, ví dụ k8.1';
+  if (classType() === before) { updateTitle(); renderClsMgr(); return; }   // online <-> buổi học: cùng danh sách, giữ lớp + học sinh đang chọn
+  $('#stuInp').value = ''; $('#stuInp')._acPicked = undefined;
+  classes = allClasses.filter(c => c.type === classType());
+  const want = LS.get(lastClassKey(), '');
+  $('#clsSel').innerHTML = classOptions(want);
+  setLastClass(classes.some(c => String(c.id) === want) ? want : '');
+  renderClsMgr();
+}
+$('#tabs').onclick = e => { const b = e.target.closest('[data-mode]'); if (b) switchMode(b.dataset.mode); };
+
 function setLastClass(v) {
   lastClass = String(v || '');
-  LS.set('lastClass', lastClass);
+  LS.set(lastClassKey(), lastClass);
   $('#clsSel').value = lastClass;
   fillAnswerPanel();
 }
@@ -519,7 +567,8 @@ updateSoundBtn();
 
 function updateTitle() {
   const s = $('#stuInp').value.trim();
-  const who = s ? [isNoName(s) ? '' : s, curClass()?.name].filter(Boolean).join(' · ') : '';
+  let who = s ? [isNoName(s) ? '' : s, curClass()?.name].filter(Boolean).join(' · ') : '';
+  if (who && mode !== 'offline') who += mode === 'lesson' ? ' (buổi học)' : ' (online)';
   document.title = who ? `${who} – ${BASE_TITLE}` : BASE_TITLE;
   updateFavicon();
 }
@@ -719,7 +768,7 @@ $('#clsList').onclick = async e => {
         try {
           const upd = await api(classUrl(c), sendJson('PUT', { name }));
           if (String(c.id) === mgrClass) mgrClass = String(upd.id);
-          if (String(c.id) === lastClass) { lastClass = String(upd.id); LS.set('lastClass', lastClass); }
+          if (String(c.id) === lastClass) { lastClass = String(upd.id); LS.set(lastClassKey(), lastClass); }
           toast('Đã đổi tên lớp thành ' + upd.name);
           await loadClasses({ from: String(c.id), to: String(upd.id) });
           return;
@@ -742,7 +791,7 @@ $('#clsAddForm').onsubmit = async e => {
   const name = $('#clsNew').value.trim(); if (!name) return;
   if (!confirmStuDiscard()) return;
   try {
-    const c = await api('/api/classes', sendJson('POST', { name }));
+    const c = await api('/api/classes', sendJson('POST', { name, type: classType() }));
     $('#clsNew').value = ''; mgrClass = String(c.id); stuDirty = false;
     await loadClasses(); toast(`Đã thêm lớp ${c.name}`);
     $('#stuList').focus();
@@ -793,7 +842,7 @@ function classForInput(input) {
   if (!sel) return null;
   if (!sel.disabled) return classById(sel.value) || null;
   const nm = (sel.selectedOptions[0]?.textContent || '').trim().toLowerCase();
-  return classes.find(c => c.name.toLowerCase() === nm) || null;
+  return allClasses.find(c => c.name.toLowerCase() === nm) || null;
 }
 
 function acMatches(q, cls, all) {
@@ -912,7 +961,7 @@ const MEDIA_EXT = /\.(mp4|mov|m4v|3gp|webm|mkv|avi|mp3|m4a|aac|wav|ogg|opus|amr|
 // Trình duyệt đôi khi không biết loại file (.heic, .mov, .3gp...) -> đoán theo đuôi file
 function kindOf(file) {
   if (file.type.startsWith('image/') || IMAGE_EXT.test(file.name)) return 'grammar';
-  if (file.type.startsWith('video/') || file.type.startsWith('audio/') || MEDIA_EXT.test(file.name)) return 'speaking';
+  if (file.type.startsWith('video/') || file.type.startsWith('audio/') || MEDIA_EXT.test(file.name)) return mode === 'lesson' ? 'lesson' : 'speaking';
   return null;
 }
 
@@ -1083,7 +1132,7 @@ async function grade(job) {
   setState(card, 'grading');
   await saveAnswers();   // server chấm theo đáp án đã lưu -> lưu xong rồi mới gửi bài
   const body = $('.body', card);
-  body.innerHTML = '<div class="spinner">Đang chấm…</div>';
+  body.innerHTML = `<div class="spinner">${card._kind === 'lesson' ? 'Đang nghe cả buổi học, có thể mất vài phút…' : 'Đang chấm…'}</div>`;
   $('.meta', card).innerHTML = '';
   $('.retry', card).disabled = true;
   const fd = new FormData();
@@ -1122,7 +1171,7 @@ function createCard({ file, kind, name, classId = '', className = '', student = 
     : `<select class="card-cls" disabled><option>${esc(className || 'Không chọn lớp')}</option></select>`;
   card.innerHTML = `
     <div class="card-head">
-      <span class="tag k-${kind}">${kind === 'speaking' ? 'Phát âm' : 'Ngữ pháp'}</span>
+      <span class="tag k-${kind}">${KIND_NAME[kind]}</span>
       <span class="name" title="${esc(name)}">${esc(name)}</span>
       ${clsCtl}
       <input type="text" class="student" placeholder="${file ? 'Chọn học sinh ở thanh trên' : 'Chọn học sinh (bắt buộc)'}" value="${esc(student)}"${file ? ' readonly title="Đổi tên ở thanh trên"' : ''}>
@@ -1178,7 +1227,7 @@ function showResult(card, d) {
     : `Chấm lúc ${when} · ${ans}`;
   if (d.usage?.auto_rotated) $('.meta', card).insertAdjacentHTML('beforeend', ' · <span class="auto-rot">↻ app đã tự xoay ảnh cho thẳng</span>');
   if (fb) $('.meta', card).insertAdjacentHTML('beforeend', `<br><span class="warn fallback">⚠ Alibaba lỗi nên đã chuyển sang Gemini chấm: ${esc(fb.reason)}</span>`);
-  d.kind === 'speaking' ? renderSpeaking(card, d) : renderGrammar(card, d);
+  ({ speaking: renderSpeaking, lesson: renderLesson, grammar: renderGrammar })[d.kind](card, d);
   const body = $('.body', card);
   if (d.answer) {
     const det = document.createElement('details');
@@ -1219,6 +1268,32 @@ function renderSpeaking(card, d) {
     ${audio}
     <p class="muted" style="margin:8px 0 4px">AI nghe được: “${esc(d.transcript)}”</p>
     ${(endings || prons) ? `<ul class="issues">${endings}${prons}</ul>` : '<p class="muted">Không phát hiện lỗi đáng kể.</p>'}`;
+  const save = editSaver(card);
+  body.append(messageBlock(d.edits?.message ?? d.message, message => { save({ message }); updateCopyAll(); }));
+}
+
+// ---------- buổi học dài (lớp online) ----------
+const timeSec = t => t.split(':').reduce((s, p) => s * 60 + +p, 0);
+function renderLesson(card, d) {
+  const body = $('.body', card);
+  const src = card._file ? URL.createObjectURL(card._file) : card._audioUrl;
+  const len = d.usage?.audio_seconds ? ` · ${Math.floor(d.usage.audio_seconds / 60)} phút ${d.usage.audio_seconds % 60} giây` : '';
+  if (!d.student_found) {
+    body.innerHTML = `${src ? `<audio controls preload="none" src="${src}"></audio>` : ''}
+      <p class="warn no-student">⚠ AI không nghe thấy học sinh nói tiếng Anh trong video này${len}. Hãy nghe lại, hoặc bấm "Chấm lại".</p>`;
+    return;
+  }
+  const items = d.issues.map(i => `<li>${i.time ? (src ? `<button class="ts" data-t="${i.time}" title="Nghe lại đoạn này">▶ ${i.time}</button>` : `<span class="muted">${i.time}</span>`) : ''}
+    <b>${esc(i.word)}</b> ${i.type === 'ending' ? `thiếu âm cuối ${esc(i.heard_as)}` : `→ nghe như “${esc(i.heard_as)}”`}. ${esc(i.tip)}</li>`).join('');
+  body.innerHTML = `
+    ${src ? `<div class="row" style="margin-top:0"><audio controls preload="none" src="${src}"></audio></div>` : ''}
+    <p class="muted" style="margin:8px 0 4px">${esc(d.summary)}${len}</p>
+    ${items ? `<ul class="issues">${items}</ul><p class="muted">AI có thể nhầm giọng giáo viên với học sinh: bấm mốc thời gian để nghe lại trước khi gửi.</p>` : '<p class="muted">Không phát hiện lỗi đáng kể.</p>'}`;
+  const audio = $('audio', body);
+  $$('.ts[data-t]', body).forEach(b => b.onclick = () => {   // nghe từ trước đó 2 giây
+    audio.currentTime = Math.max(0, timeSec(b.dataset.t) - 2);
+    audio.play().catch(() => toast('Trình duyệt không phát được loại file này.', 3000));
+  });
   const save = editSaver(card);
   body.append(messageBlock(d.edits?.message ?? d.message, message => { save({ message }); updateCopyAll(); }));
 }
@@ -1646,7 +1721,7 @@ const errorCards = () => uploadCards().filter(c => c._state === 'done' && c._kin
 const pickedCards = () => errorCards().filter(c => $('.pick input', c)?.checked);
 // bài phát âm có nhận xét. Copy bằng nút riêng, dạng chữ: clipboard có file ảnh thì Chrome bỏ hết phần chữ khi dán (đã thử 27/12/2026)
 const cardMsg = c => $('.msg', c)?.value.trim() || '';
-const msgCards = () => uploadCards().filter(c => c._state === 'done' && c._kind === 'speaking' && cardMsg(c)).reverse();
+const msgCards = () => uploadCards().filter(c => c._state === 'done' && c._kind !== 'grammar' && cardMsg(c)).reverse();
 const pickedMsgs = () => msgCards().filter(c => $('.pick input', c)?.checked);
 let copySource = errorCards;   // nhóm ảnh của lần copy gần nhất (cho nút Thử lại / Tải ảnh về máy)
 function updateCopyAll() {
@@ -1815,7 +1890,7 @@ function saveAnswerBlock(card, d, state) {
 
 // ---------- lịch sử ----------
 async function loadHistory() {
-  const p = new URLSearchParams({ kind: $('#hKind').value, class_name: $('#hClass').value, q: $('#hQ').value });
+  const p = new URLSearchParams({ kind: $('#hKind').value, class_name: $('#hClass').value, q: $('#hQ').value, group: $('#hGroup').value });
   let rows;
   try { rows = await api('/api/history?' + p); }
   catch (e) { $('#hBody').innerHTML = `<tr><td colspan="6" class="error">${esc(e.message)}</td></tr>`; return; }
@@ -1823,7 +1898,7 @@ async function loadHistory() {
   $('#hBody').innerHTML = rows.map(r => `
     <tr data-id="${r.id}">
       <td>${fmtDate(r.created_at)}</td>
-      <td><span class="tag k-${r.kind}">${r.kind === 'speaking' ? 'Phát âm' : 'Ngữ pháp'}</span>${r.model ? `<br><span class="muted">${esc(r.model)}</span> ${feeTag(r.paid)}` : ''}</td>
+      <td><span class="tag k-${r.kind}">${KIND_NAME[r.kind]}</span>${r.model ? `<br><span class="muted">${esc(r.model)}</span> ${feeTag(r.paid)}` : ''}</td>
       <td>${esc(r.class_name || '—')}${r.has_answer ? ' ✓' : ''}</td>
       <td>${r.student ? `<b>${esc(r.student)}</b>` : `<span class="muted">${NO_NAME}</span>`}<br><span class="muted fname" title="${esc(r.filename)}">${esc(r.filename)}</span></td>
       <td class="sum" title="${esc(r.summary)}">${esc(r.summary)}</td>
@@ -1877,6 +1952,7 @@ loadCacheInfo();
 
 $('#history').addEventListener('toggle', e => { if (e.target.open) { loadHistory(); loadCacheInfo(); } });
 $('#hKind').onchange = $('#hClass').onchange = loadHistory;
+$('#hGroup').onchange = () => { renderHistoryClasses(); loadHistory(); };
 $('#hReload').onclick = () => { loadHistory(); loadCacheInfo(); };
 $('#hQ').oninput = debounce(loadHistory, 300);
 
@@ -1954,7 +2030,7 @@ async function pollInbox() {
     try {
       const r = await api('/api/results/' + it.result_id);
       const card = createCard({ file: null, kind: r.kind, name: baseName(it.path), className: r.class_name || it.class_name,
-        student: r.student || NO_NAME, source: 'inbox', audioUrl: r.kind === 'speaking' ? `/api/inbox/${it.id}/file` : '',
+        student: r.student || NO_NAME, source: 'inbox', audioUrl: r.kind !== 'grammar' ? `/api/inbox/${it.id}/file` : '',
         inboxId: it.id, note: inboxNote(it) });
       $('#ibCards').prepend(card);
       showResult(card, r);
