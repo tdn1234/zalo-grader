@@ -713,7 +713,39 @@ await page.click('#chDownload');
 await page.waitForTimeout(1500);
 page.off('download', onDownload);
 check('bấm "Tải ảnh về máy": tải đủ ảnh', files.sort().join() === '01_Bin_da_sua.jpg,02_Bin_da_sua.jpg', files.join());
+
+// ---- ô Chọn trên card phát âm: copy chữ nhận xét ----
+const msgBtns = () => page.$$eval('.copy-msgs', b => b.map(x => x.textContent + (x.disabled ? ' [mờ]' : '')).join('|'));
 await page.unroute('http://127.0.0.1:8765/copy');
+await ctx.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: BASE });
+await page.click('#clear');
+// WAV im lặng n giây (ffmpeg đọc được)
+const wav = n => {
+  const size = 16000 * n, b = Buffer.alloc(44 + size);
+  b.write('RIFF', 0); b.writeUInt32LE(36 + size, 4); b.write('WAVEfmt ', 8); b.writeUInt32LE(16, 16); b.writeUInt16LE(1, 20); b.writeUInt16LE(1, 22);
+  b.writeUInt32LE(8000, 24); b.writeUInt32LE(16000, 28); b.writeUInt16LE(2, 32); b.writeUInt16LE(16, 34); b.write('data', 36); b.writeUInt32LE(size, 40);
+  return b;
+};
+await page.setInputFiles('#picker', [1, 2].map(n => ({ name: `v${n}.wav`, mimeType: 'audio/wav', buffer: wav(n) })));
+await addImage('chung.png');
+await page.click('#startBtn');
+await page.waitForFunction(() => [...document.querySelectorAll('#cards .card')].filter(c => c._state === 'done').length === 3, null, { timeout: 15000 });
+await page.fill('#cards .card:last-child .msg', 'Nhận xét một');   // bài thả trước nằm dưới
+await page.fill('#cards .card:nth-child(2) .msg', 'Nhận xét hai');
+check('phát âm: có ô Chọn, mặc định tắt, nút copy nhận xét mờ', await page.$$eval('#cards .card .pick', p => p.every(x => !x.hidden && !x.querySelector('input').checked))
+  && await msgBtns() === '☑ Copy nhận xét đã chọn [mờ]|☑ Copy nhận xét đã chọn [mờ]', await msgBtns());
+check('nút copy ảnh không tính bài phát âm', /\(1 ảnh\)/.test(await copyBtns()), await copyBtns());
+for (const c of await page.$$('#cards .card .pick input')) await c.check();
+check('tick cả ảnh lẫn phát âm: mỗi nút đếm riêng', /\(2 bài\)/.test(await msgBtns()) && /\(1 ảnh\)/.test(await pickBtns()), await msgBtns() + await pickBtns());
+await page.click('.copy-msgs >> nth=0');
+await page.waitForFunction(() => /Đã copy 2 nhận xét/.test(document.querySelector('#toast').textContent));
+check('copy nhận xét đã chọn: dạng chữ, bài thả trước đứng trước', await page.evaluate(() => navigator.clipboard.readText()) === 'Nhận xét một\n\nNhận xét hai');
+await page.screenshot({ path: path.join(process.env.SHOT_DIR || tmp, 'copy-chung.png') });
+await page.fill('#cards .card:last-child .msg', '');
+check('xoá hết nhận xét: ẩn ô Chọn, không tính', await page.$eval('#cards .card:last-child .pick', p => p.hidden) && /\(1 bài\)/.test(await msgBtns()), await msgBtns());
+const bar = await page.$eval('.toolbar', t => ({ over: t.scrollWidth - t.clientWidth, h: t.offsetHeight }));
+check('thanh nút không tràn ngang, không bị kéo cao', bar.over <= 0 && bar.h < 130, JSON.stringify(bar));
+await sounds();   // bỏ âm báo của đoạn trên
 await page.evaluate(() => window.scrollTo(0, 0));
 await page.screenshot({ path: path.join(process.env.SHOT_DIR || tmp, 'copy-all.png') });
 await page.fill('#stuInp', 'Không tên');
@@ -764,6 +796,19 @@ await addImage('giu-lai.png');
 check('còn bài chờ chấm: hỏi lại khi tải lại trang, giữ nguyên bài', await tryReload() === 'beforeunload' && await cards() === 1);
 await page.click('#clear');
 check('không còn bài nào: tải lại không hỏi', await tryReload() === '');
+await page.waitForFunction(() => classes.length > 0);
+// còn dữ liệu chưa đồng bộ lên Google Drive (giả lập /api/sync)
+let sync = { state: 'pending', unsynced: true, error: '', last_ok: null, answers_rev: 0, stats_rev: 0, clock_skew: 0 };
+await page.route('**/api/sync', route => { if (route.request().method() === 'POST') sync = { ...sync, state: 'ok', unsynced: false }; return route.fulfill({ json: sync }); });
+await page.evaluate(() => loadSync());
+await page.click('#sndBtn'); await page.click('#sndBtn');   // Chrome chỉ hỏi khi đã thao tác trên trang
+check('chưa đồng bộ: hỏi lại khi đóng trang, nút nhắc đồng bộ', await tryReload() === 'beforeunload' && /Chưa đồng bộ/.test(await page.textContent('#syncChip')));
+await page.waitForFunction(() => /chưa đồng bộ/.test(document.querySelector('#toast').textContent));
+await page.click('#syncChip');
+await page.waitForFunction(() => /Đã đồng bộ/.test(document.querySelector('#syncChip').textContent));
+check('bấm đồng bộ xong: đóng trang không hỏi', await tryReload() === '');
+await page.unroute('**/api/sync');
+await page.reload();
 await page.waitForFunction(() => classes.length > 0);
 
 // ---- trang thống kê: theo lớp, học sinh, tháng, VND + USD ----

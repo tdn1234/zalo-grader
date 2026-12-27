@@ -1356,7 +1356,6 @@ def test_drive_sync():
 
     assert client.get("/api/sync").json()["state"] == "off"            # MOCK: không bao giờ đụng Drive thật
     assert client.post("/api/sync").status_code == 400
-    assert client.post("/api/sync/pull").json()["ok"] is True
     try:
         ds.REMOTE = str(drive)
         use("A")
@@ -1373,7 +1372,8 @@ def test_drive_sync():
         assert r["message"] not in text and "a.jpg" not in text        # không đưa nhận xét, tên file lên Drive
 
         use("B")                                                       # máy mới: nhận đủ, giá điền sẵn không đè giá đã sửa
-        assert client.post("/api/sync/pull").json()["ok"] and ans() == ("This is my pen.", "1. A")
+        ds.sync(push=False)
+        assert ans() == ("This is my pen.", "1. A")
         assert total()["calls"] == 1 and client.get("/api/stats").json()["usd_vnd"] == 27000
         assert {p["model"]: p for p in db.list_prices()}["gemini-3.6-flash"]["input_per_m"] == 9
         assert db.model_usage_since("2026-12-26", "2026-12-27")["gemini-x"]["ok"] == 1
@@ -1383,7 +1383,19 @@ def test_drive_sync():
         assert (total()["count"], total()["calls"]) == (2, 3)
         client.put("/api/classes/k1.1", json={"grammar_answer": "1. B"})
         client.put("/api/classes/k2.1", json={"grammar_answer": "k2 cua B"})
-        assert client.post("/api/sync").json()["state"] == "ok"
+        before = {f.name: f.read_bytes() for f in drive.iterdir()}
+        ds.reset()                                                     # tắt app khi chưa đồng bộ, mở lại: chỉ tải về, vẫn nhớ còn dữ liệu chưa đẩy
+        states["B"] = ds._st
+        ds.sync(push=False)
+        s = client.get("/api/sync").json()
+        assert s["state"] == "pending" and s["unsynced"] is True, s
+        assert before == {f.name: f.read_bytes() for f in drive.iterdir()} and ans()[1] == "1. B"
+        s = client.post("/api/sync").json()
+        assert s["state"] == "ok" and s["unsynced"] is False
+        ds.reset()                                                     # mở lại khi đã đồng bộ hết: không báo nhầm
+        states["B"] = ds._st
+        ds.sync(push=False)
+        assert client.get("/api/sync").json()["state"] == "ok"
 
         use("A")                                                       # A sửa ô video khi chưa tải bản của B: giữ cả hai bản sửa
         client.put("/api/classes/k1.1", json={"speaking_answer": "I have a ruler.", "grammar_answer": "1. A"})
@@ -1403,11 +1415,11 @@ def test_drive_sync():
         assert "Na" in [x["student"] for c in client.get("/api/stats").json()["classes"] for x in c["students"]]
         assert before == {f.name: f.stat().st_mtime_ns for f in drive.iterdir()}   # hai máy giống nhau: không đẩy qua lại
 
-        use("A")                                                       # thêm đáp án vào cuối: thêm vào bản mới nhất trên Drive
+        use("A")                                                       # thêm đáp án vào cuối bản đã đồng bộ
         client.put("/api/classes/k1.1", json={"grammar_answer": "1. C"})
         client.post("/api/sync")
         use("B")
-        states["B"].checked = 0.0
+        client.post("/api/sync")
         assert client.post("/api/classes/k1.1/grammar-answer", json={"text": "### Bai 2"}).json()["grammar_answer"] == "1. C\n\n### Bai 2"
 
         assert db._stamp("2099-01-01T00:00:00Z") > "2099-01-01T00:00:00.000000Z"   # đồng hồ chậm: bản sửa vẫn mới hơn bản đang có
@@ -1440,16 +1452,6 @@ def test_drive_sync():
             s = client.post("/api/sync").json()
             assert s["state"] == "error" and ds.ANSWERS in s["error"], s
             assert ans() == old and (drive / ds.ANSWERS).read_bytes() == bad
-        r = client.post("/api/sync/pull").json()
-        assert r["ok"] is False and r["error"]
-        # thư mục theo dõi: chưa lấy được đáp án mới nhất thì chờ, không chấm, không tính là một lần thử
-        from app import watcher
-        import asyncio
-        states["A"].checked = 0.0
-        item = db.inbox_add(path="k1.1/x.jpg", kind="grammar", class_name="k1.1", student="", size=1, mtime=1, status="pending")
-        asyncio.run(watcher.process(item))
-        it = db.inbox_get(item)
-        assert it["status"] == "pending" and it["attempts"] == 0 and it["next_try_at"] and "đáp án mới nhất" in it["error"]
         good = json.dumps({"version": 1, "classes": []}).encode()
         (drive / ds.ANSWERS).write_bytes(good)
         assert client.post("/api/sync").json()["state"] == "ok" and json.loads((drive / ds.ANSWERS).read_text())["classes"]
@@ -1460,21 +1462,18 @@ def test_drive_sync():
 
 
 def test_drive_sync_schedule():
-    """Đẩy 10 giây sau thay đổi cuối, sửa liên tục thì chậm nhất 60 giây; tải về mỗi 5 phút; lỗi thử lại sau 60 giây."""
+    """Chỉ tự tải về một lần khi mở app (lỗi thì thử lại sau 60 giây); sau đó không tự đồng bộ dù có thay đổi."""
     from app import drive_sync as ds
 
     try:
         ds.reset()
         st = ds._st
         assert ds.due(1000)                                    # vừa mở app
-        st.synced_once, st.checked = True, 1000.0
-        assert not ds.due(1299) and ds.due(1300)
-        st.changes, st.first_change, st.last_change = 1, 1000.0, 1000.0
-        assert not ds.due(1009) and ds.due(1010)
-        st.last_change = 1055.0
-        assert not ds.due(1059) and ds.due(1060)
         st.error, st.retry_at = "lỗi", 1120.0
         assert not ds.due(1119) and ds.due(1120)
+        st.synced_once = True
+        ds.mark_changed()
+        assert ds.unsynced() and not ds.due(1e9)
     finally:
         ds.reset()
 

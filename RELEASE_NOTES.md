@@ -3,6 +3,13 @@
 Cách đánh số: `MAJOR.MINOR.PATCH`. Thêm tính năng thì tăng số giữa (1.1.0), chỉ sửa lỗi thì tăng số cuối (1.0.1).
 Mỗi lần lên bản: sửa file `VERSION` và thêm mục mới **lên đầu** file này. App hiện số version ở đầu trang, bấm vào để xem file này.
 
+## 1.11.0 (27/12/2026)
+
+- **Đồng bộ Google Drive bằng tay**: app chỉ tự tải đáp án và thống kê về **một lần khi khởi động**. Sau đó bạn tự bấm ô trạng thái cạnh nút "Sửa đáp án" (hoặc "Đồng bộ ngay" ở trang Thống kê) để tải về và đẩy lên. Chấm bài và sửa đáp án không còn phải chờ Google Drive.
+- Có dữ liệu chưa đẩy lên thì ô trạng thái hiện **↻ Chưa đồng bộ, bấm để đồng bộ**, và trình duyệt **hỏi lại khi đóng hoặc tải lại trang**.
+- Dùng nhiều máy: bấm đồng bộ **trước khi** sửa đáp án và **trước khi** đổi máy. App không còn tự lấy bản mới trước khi chấm.
+- **Chấm phát âm**: card có ô **Chọn** như bài ngữ pháp. Nút **☑ Copy nhận xét đã chọn** copy chữ nhận xét của các bài đã tick để dán một lần. Ảnh và nhận xét phải copy riêng, vì Chrome bỏ phần chữ khi clipboard có ảnh.
+
 ## 1.10.0 (26/12/2026)
 
 - **Dùng chung nhiều máy qua Google Drive**: thống kê (kèm bảng giá, tỷ giá) và đáp án của các lớp tự đồng bộ. Trang Thống kê cộng số liệu của mọi máy. Ảnh bài làm, nhận xét và lịch sử chấm không đưa lên Drive.

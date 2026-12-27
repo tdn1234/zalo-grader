@@ -218,7 +218,7 @@ $('#months').onclick = e => {
   $('#days').value = tr.dataset.month; load(); scrollTo({ top: 0, behavior: 'smooth' });
 };
 $('#rate').onchange = async e => {
-  try { await api('/api/settings/usd-vnd', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ usd_vnd: +e.target.value }) }); toast('Đã lưu tỷ giá'); }
+  try { await api('/api/settings/usd-vnd', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ usd_vnd: +e.target.value }) }); toast('Đã lưu tỷ giá'); syncCall('/api/sync'); }
   catch (err) { toast(err.message); }
   load();
 };
@@ -282,7 +282,7 @@ async function loadPrices() {
     try {
       await api('/api/prices/' + encodeURIComponent(tr.dataset.model), { method: 'PUT', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ provider: tr.dataset.provider, input_per_m: +v('.in'), output_per_m: +v('.out'), audio_per_m: v('.au') === '' ? null : +v('.au'), note: v('.note') }) });
-      toast('Đã lưu giá ' + tr.dataset.model); loadPrices(); load();
+      toast('Đã lưu giá ' + tr.dataset.model); loadPrices(); load(); syncCall('/api/sync');
     } catch (e) { toast(e.message); }
   });
 }
@@ -291,21 +291,25 @@ $('#days').onchange = $('#kind').onchange = load;
 load(); loadPrices();
 
 // ---------- đồng bộ Google Drive: gộp số liệu các máy ----------
-let syncRev = null, syncAt = 0, syncSt = '';
+let syncRev = null, syncAt = 0, syncSt = '', unsynced = false;
 function showSync(s) {
-  syncAt = Date.now(); syncSt = s.state;
+  syncAt = Date.now(); syncSt = s.state; unsynced = !!s.unsynced;
   const t = s.last_ok ? new Date(s.last_ok).toLocaleString('vi-VN', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : 'chưa lần nào';
   const err = s.error ? `<span class="err">⚠ ${esc(s.error)}</span> ` : '';
   $('#syncNow').hidden = s.state === 'off';
   $('#syncInfo').innerHTML = s.state === 'off' ? 'Chỉ có số liệu của máy này (chưa kết nối Google Drive, xem README)'
-    : `${err}${{ pending: '<b>Còn số liệu chưa đẩy lên.</b> ', syncing: 'Đang đồng bộ… ' }[s.state] || ''}Đồng bộ lần cuối: ${t}`;
+    : `${err}${{ pending: '<b>Còn dữ liệu chưa đồng bộ, bấm "Đồng bộ ngay".</b> ', syncing: 'Đang đồng bộ… ' }[s.state] || ''}Đồng bộ lần cuối: ${t}`;
   if (syncRev !== null && s.stats_rev !== syncRev) { load(); loadPrices(); }   // vừa có số liệu của máy khác
   syncRev = s.stats_rev;
 }
 const syncCall = async (url, opts) => { try { showSync(await api(url, opts)); } catch (e) { toast(e.message); } };
 $('#syncNow').onclick = async () => { $('#syncNow').disabled = true; $('#syncInfo').textContent = 'Đang đồng bộ…'; await syncCall('/api/sync', { method: 'POST' }); $('#syncNow').disabled = false; };
-syncCall('/api/sync').then(() => { if (syncSt !== 'off') syncCall('/api/sync/pull', { method: 'POST' }); });
-setInterval(() => { if (!document.hidden && Date.now() - syncAt > (['pending', 'syncing'].includes(syncSt) ? 2500 : 30000)) syncCall('/api/sync'); }, 1500);
+syncCall('/api/sync');
+// hỏi lại khi đóng trang mà chưa đồng bộ; bấm link sang trang chấm bài thì không hỏi (trang đó cũng nhắc)
+let insideNav = false;
+document.addEventListener('click', e => { if (e.target.closest('a[href^="/"]')) { insideNav = true; setTimeout(() => { insideNav = false; }, 1000); } });
+window.addEventListener('beforeunload', e => { if (unsynced && !insideNav) { e.preventDefault(); e.returnValue = true; } });
+setInterval(() => { if (!document.hidden && Date.now() - syncAt > (syncSt === 'syncing' ? 2500 : 10000)) syncCall('/api/sync'); }, 1500);
 </script>
 </body>
 </html>

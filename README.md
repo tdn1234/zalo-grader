@@ -41,6 +41,7 @@ Nếu muốn thử giao diện mà chưa có key, đặt `MOCK_GEMINI=1` trong f
    - Ảnh chụp ngang hoặc ngược: app tự xoay thẳng trước khi chấm. Nếu app không nhận ra, bấm **↻ Xoay ảnh**, xoay tới khi thẳng rồi bấm **Chấm lại với chiều này**.
    - Bấm **🔍 Xem ảnh gốc** để mở ảnh chưa vẽ khung đỏ trong tab mới, tiện so sánh.
    - **📋 Copy tất cả ảnh có lỗi** (đầu và cuối trang): copy mọi ảnh kéo thả còn lỗi, Ctrl+V một lần vào Zalo Web ra các ảnh rời. Cần cài thêm một lần, xem mục "Copy tất cả ảnh".
+   - Bài phát âm: tick ô **Chọn** trên các card rồi bấm **☑ Copy nhận xét đã chọn** để copy chữ của nhiều nhận xét một lần. Ảnh và nhận xét phải copy, dán riêng (Chrome bỏ phần chữ khi clipboard có ảnh).
 5. **Đáp án:** chọn lớp ở ô "Lớp", bấm **✎ Sửa đáp án**, dán đáp án video và/hoặc ngữ pháp mới nhất (tự lưu). Đáp án ngữ pháp có thể chỉ ghi một phần, ví dụ `1. goes  2. an`.
    - **Lấy đáp án từ bài đã chấm:** với ảnh rõ, đầy đủ, bấm **💾 Lưu vào đáp án** trên card. AI đọc lại ảnh (tốn 1 lượt gọi) và lập đáp án đầy đủ, có tính cả những chỗ bạn đã sửa. Bạn **kiểm tra, sửa** rồi bấm Lưu: đáp án được thêm vào cuối đáp án ngữ pháp của lớp, mỗi bài bắt đầu bằng dòng `### Tên bài`. Dùng được cả với bài "Không tên". Bài cũ không còn dùng thì nên xoá bớt trong **✎ Sửa đáp án** cho đỡ tốn token.
 6. **Quản lý lớp và học sinh:** bấm **👥 Lớp & học sinh** cạnh ô "Lớp:". Bên trái là danh sách lớp: gõ tên lớp mới rồi Enter để thêm, ✎ để đổi tên, 🗑 để xoá. Bấm tên một lớp để sửa danh sách học sinh ở bên phải (mỗi dòng một học sinh) rồi bấm **Lưu danh sách**. Học sinh được lưu bằng **nickname: chỉ giữ từ đầu tiên** của mỗi dòng ("Bin Nguyễn" → "Bin"); trong một lớp không được trùng nickname.
@@ -93,12 +94,12 @@ docker compose up -d --build
 docker compose run --rm -p 127.0.0.1:53682:53683 grader python -m app.drive_login
 ```
 
-Dán Client ID và secret, mở link `http://127.0.0.1:53682/...` hiện ra, chọn tài khoản và cho phép. Google có thể báo app chưa được xác minh vì đây là app của riêng bạn: chọn **Advanced → Go to …**. Xong thì vài giây sau cạnh nút "Sửa đáp án" hiện **✓ Đã đồng bộ**. Các máy phải dùng **cùng Client ID và cùng tài khoản Google**, nếu không sẽ không thấy file của nhau.
+Dán Client ID và secret, mở link `http://127.0.0.1:53682/...` hiện ra, chọn tài khoản và cho phép. Google có thể báo app chưa được xác minh vì đây là app của riêng bạn: chọn **Advanced → Go to …**. Xong thì vài giây sau cạnh nút "Sửa đáp án" hiện trạng thái đồng bộ. Nếu là **↻ Chưa đồng bộ** thì bấm vào để đẩy dữ liệu của máy này lên. Các máy phải dùng **cùng Client ID và cùng tài khoản Google**, nếu không sẽ không thấy file của nhau.
 
 **Khi nào đồng bộ**
-- **Đẩy lên:** 10 giây sau thay đổi cuối cùng (chấm hoặc sửa liên tục thì chậm nhất 1 phút).
-- **Tải về:** khi mở app, mỗi 5 phút, trước mỗi lượt chấm, khi mở "Sửa đáp án" và khi mở trang Thống kê. Không lấy được đáp án mới nhất thì app hỏi trước khi chấm; bài trong thư mục theo dõi thì chờ và tự thử lại.
-- **Đổi máy:** đợi thấy **✓ Đã đồng bộ** rồi hãy tắt máy. Muốn nhanh thì bấm vào ô trạng thái đó.
+- **Tự động:** chỉ tải về một lần khi app (Docker) khởi động, mất mạng thì thử lại đến khi được. Máy chỉ ngủ rồi mở lại thì app không khởi động lại, hãy tự bấm đồng bộ.
+- **Bằng tay:** bấm ô trạng thái cạnh nút "Sửa đáp án", hoặc **Đồng bộ ngay** ở trang Thống kê: tải về, gộp, rồi đẩy lên.
+- **Đổi máy:** bấm đồng bộ ở máy cũ, thấy **✓ Đã đồng bộ** rồi hãy tắt. Sang máy mới, bấm đồng bộ **trước khi** sửa đáp án hoặc chấm bài. Còn dữ liệu chưa đẩy thì trình duyệt hỏi lại khi đóng trang.
 
 **Cần biết**
 - Nên dùng lần lượt từng máy. Hai máy cùng sửa một đáp án thì bản sửa sau cùng được dùng, bản bị thay được chép vào `data/dap-an-cu/` (giữ 90 ngày). "Sau cùng" tính theo giờ của máy, nên để máy tự cập nhật giờ.

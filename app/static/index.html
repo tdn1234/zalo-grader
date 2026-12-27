@@ -163,6 +163,8 @@
   #clsMgrToggle:hover { background:#e0eaff; }
   button.copy-all { background:#eff8ff; border-color:#1570ef; color:#175cd3; font-weight:600; }
   button.copy-all:hover:not(:disabled) { background:#d1e9ff; }
+  button.copy-msgs { background:#ecfdf3; border-color:#12b76a; color:#027a48; font-weight:600; }
+  button.copy-msgs:hover:not(:disabled) { background:#d1fadf; }
   button.copy-picked { background:#f4f3ff; border-color:#6172f3; color:#3538cd; font-weight:600; }
   button.copy-picked:hover:not(:disabled) { background:#e0eaff; }
   .card-head .pick { display:flex; align-items:center; gap:4px; font-size:14px; font-weight:600; color:#3538cd; cursor:pointer; white-space:nowrap; }
@@ -178,6 +180,8 @@
   #chCmdBox { display:flex; gap:8px; align-items:center; background:#101828; border-radius:8px; padding:10px 12px; }
   #chCmdBox[hidden] { display:none; }
   #chCmd { flex:1; color:#fff; font-size:13px; overflow-wrap:anywhere; user-select:all; }
+  .toolbar { flex-wrap:wrap; justify-content:flex-end; }
+  .toolbar #tokens { flex:1 1 280px; }
   .toolbar button { white-space:nowrap; flex:none; }
   .copy-all-bottom { display:flex; justify-content:center; gap:10px; margin:18px 0; }
   .spinner { color:var(--muted); }
@@ -266,7 +270,7 @@
     <span id="counter"></span><span id="tokens"></span>
     <button id="startBtn" class="primary" disabled title="Gửi các bài đang chờ cho AI chấm">▶ Bắt đầu chấm</button>
     <button class="copy-all" disabled title="Copy mọi ảnh kéo thả còn lỗi sai, dán một lần vào Zalo ra các ảnh rời">📋 Copy tất cả ảnh có lỗi</button>
-    <button class="copy-picked" disabled title="Copy các ảnh có lỗi đã tick ô &quot;Chọn&quot; trên card">☑ Copy ảnh đã chọn</button>
+    <button class="copy-picked" disabled title="Copy các ảnh có lỗi đã tick ô &quot;Chọn&quot; trên card">☑ Copy ảnh đã chọn</button><button class="copy-msgs" disabled title="Copy chữ nhận xét của các bài phát âm đã tick ô &quot;Chọn&quot; trên card">☑ Copy nhận xét đã chọn</button>
     <button id="clear">Xoá tất cả</button>
   </div>
   </div>
@@ -300,7 +304,7 @@
       <tbody id="hBody"></tbody></table>
   </details>
 
-  <div class="copy-all-bottom"><button class="copy-all" disabled title="Copy mọi ảnh kéo thả còn lỗi sai, dán một lần vào Zalo ra các ảnh rời">📋 Copy tất cả ảnh có lỗi</button><button class="copy-picked" disabled title="Copy các ảnh có lỗi đã tick ô &quot;Chọn&quot; trên card">☑ Copy ảnh đã chọn</button></div>
+  <div class="copy-all-bottom"><button class="copy-all" disabled title="Copy mọi ảnh kéo thả còn lỗi sai, dán một lần vào Zalo ra các ảnh rời">📋 Copy tất cả ảnh có lỗi</button><button class="copy-picked" disabled title="Copy các ảnh có lỗi đã tick ô &quot;Chọn&quot; trên card">☑ Copy ảnh đã chọn</button><button class="copy-msgs" disabled title="Copy chữ nhận xét của các bài phát âm đã tick ô &quot;Chọn&quot; trên card">☑ Copy nhận xét đã chọn</button></div>
 
 </main>
 <dialog id="copyHelp">
@@ -343,6 +347,7 @@ async function api(url, opts = {}) {
   catch { throw Object.assign(new Error('Không kết nối được server.'), { retryable: true }); }
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw Object.assign(new Error(data.detail || `Lỗi ${res.status}`), { retryable: data.retryable ?? res.status >= 500 });
+  if (opts.method && !url.startsWith('/api/sync')) syncSoon();   // vừa đổi dữ liệu: cập nhật ngay trạng thái "Chưa đồng bộ"
   return data;
 }
 const sendJson = (method, body) => ({ method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
@@ -588,17 +593,10 @@ function saveAnswers({ keepalive = false } = {}) {
 function saveBeforeSwitch() { saveAnswers(); return true; }
 
 $('#clsSel').onchange = e => { saveBeforeSwitch(); syncClass(e.target.value); };
-$('#ansToggle').onclick = async () => {
+$('#ansToggle').onclick = () => {
   const p = $('#ansPanel');
   p.hidden = !p.hidden;
   if (p.hidden) { saveAnswers(); return; }
-  if (!ansDirty && curClass() && syncState.state !== 'off') {   // sửa trên bản mới nhất, không phải bản cũ trong máy
-    $('#ansSpeaking').disabled = $('#ansGrammar').disabled = true;
-    ansStatus('Đang lấy đáp án mới nhất…');
-    const ok = await freshAnswers({ ask: false });
-    fillAnswerPanel();
-    if (!ok) toast('Không lấy được đáp án mới nhất từ Google Drive, đây có thể là bản cũ.', 5000);
-  }
   if (!ansDirty) resetAnsBase();
   updateRevertBtn();
 };
@@ -617,6 +615,7 @@ $('#ansRevert').onclick = () => {
 window.addEventListener('pagehide', () => saveAnswers({ keepalive: true }));
 
 // ---------- đồng bộ Google Drive (app/drive_sync.py) ----------
+// Giáo viên tự bấm đồng bộ; app chỉ tự tải về một lần lúc khởi động.
 let syncState = { state: '' }, syncAt = 0, skewWarned = false;
 async function applySync(s) {
   const old = syncState;
@@ -624,7 +623,7 @@ async function applySync(s) {
   const el = $('#syncChip'), t = s.last_ok ? fmtDate(s.last_ok) : 'chưa lần nào';
   el.hidden = !s.state || s.state === 'off';
   el.className = 'sync-chip ' + s.state;
-  el.textContent = { ok: '✓ Đã đồng bộ', pending: '↻ Chưa đồng bộ', syncing: '↻ Đang đồng bộ…', error: '⚠ Lỗi đồng bộ' }[s.state] || '';
+  el.textContent = { ok: '✓ Đã đồng bộ', pending: '↻ Chưa đồng bộ, bấm để đồng bộ', syncing: '↻ Đang đồng bộ…', error: '⚠ Lỗi đồng bộ' }[s.state] || '';
   el.title = `Đáp án các lớp và thống kê dùng chung qua Google Drive.\nĐồng bộ lần cuối: ${t}${s.error ? '\n' + s.error : ''}\nBấm để đồng bộ ngay.`;
   if (s.clock_skew && !skewWarned) { skewWarned = true; toast(`⚠ Đồng hồ máy này lệch khoảng ${Math.round(Math.abs(s.clock_skew) / 60)} phút. Hãy chỉnh lại giờ để app chọn đúng đáp án mới nhất.`, 9000); }
   if (old.answers_rev !== undefined && s.answers_rev !== old.answers_rev) {   // vừa có đáp án mới từ máy khác
@@ -634,27 +633,15 @@ async function applySync(s) {
   }
 }
 async function loadSync() { try { await applySync(await api('/api/sync')); } catch {} }
-// Lấy đáp án mới nhất từ Drive. Trả về false nếu không lấy được (ask: hỏi giáo viên có dùng bản trong máy không).
-async function freshAnswers({ ask = true } = {}) {
-  if (syncState.state === 'off') return true;
-  const wait = setTimeout(() => toast('Đang lấy đáp án mới nhất…', 15000), 500);
-  let r;
-  try { r = await api('/api/sync/pull', { method: 'POST' }); }
-  catch { return true; }   // không gọi được server: bước chấm sau đó sẽ báo lỗi
-  finally { clearTimeout(wait); $('#toast').classList.remove('show'); }
-  await applySync(r);
-  if (r.ok) return true;
-  return ask && confirm(`Không lấy được đáp án mới nhất từ Google Drive.\n${r.error}\n\nBản trong máy đồng bộ lần cuối: ${r.last_ok ? fmtDate(r.last_ok) : 'chưa lần nào'}.\nVẫn chấm bằng bản này?`);
-}
-// Trước mỗi lượt chấm. Không chọn lớp thì không dùng đáp án, khỏi kiểm tra.
-let checkingFresh = false;
+let syncTimer;
+function syncSoon() { clearTimeout(syncTimer); syncTimer = setTimeout(loadSync, 300); }
+// Còn dữ liệu (đáp án, thống kê) chưa đẩy lên Drive, hoặc đáp án đang gõ chưa kịp lưu
+const unsynced = () => !!syncState.state && syncState.state !== 'off' && (!!syncState.unsynced || ansDirty);
+// Trước mỗi lượt chấm
 async function readyToGrade(cards) {
-  if (checkingFresh || !ensureStudent(cards)) return false;
-  checkingFresh = true;
-  try {
-    await saveAnswers();   // chấm theo đáp án mới nhất đang gõ
-    return !cards.some(c => $('.card-cls', c).value) || await freshAnswers();
-  } finally { checkingFresh = false; }
+  if (!ensureStudent(cards)) return false;
+  await saveAnswers();   // chấm theo đáp án mới nhất đang gõ
+  return true;
 }
 $('#syncChip').onclick = async () => {
   await saveAnswers();
@@ -665,9 +652,9 @@ $('#syncChip').onclick = async () => {
     toast(s.error || 'Đã đồng bộ với Google Drive', s.error ? 6000 : 1800);
   } catch (e) { toast(e.message, 5000); loadSync(); }
 };
-// đang chờ đẩy thì hỏi liên tục để thấy "Đã đồng bộ", còn lại thỉnh thoảng (máy chủ tự tải về mỗi 5 phút)
+// đang đồng bộ thì hỏi liên tục, còn lại thỉnh thoảng (thư mục theo dõi chấm xong cũng làm có dữ liệu chưa đồng bộ)
 setInterval(() => {
-  if (!document.hidden && Date.now() - syncAt > (['pending', 'syncing'].includes(syncState.state) ? 2500 : 30000)) loadSync();
+  if (!document.hidden && Date.now() - syncAt > (syncState.state === 'syncing' ? 2500 : 10000)) loadSync();
 }, 1500);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) loadSync(); });
 loadSync();
@@ -1082,7 +1069,14 @@ function cancelRetry(card) {
 let ansReading = 0;   // số lượt AI đang đọc đáp án
 const pageBusy = () => running > 0 || ansReading > 0 || pdfSplitting > 0
   || uploadCards().some(c => ['waiting', 'queued', 'grading', 'retrying'].includes(c._state));
-window.addEventListener('beforeunload', e => { if (pageBusy()) { e.preventDefault(); e.returnValue = true; } });
+let insideNav = false;   // đang chuyển sang trang Thống kê: trang đó cũng nhắc đồng bộ, không cần hỏi ở đây
+$('.nav-link').addEventListener('click', () => { insideNav = true; setTimeout(() => { insideNav = false; }, 1000); });
+window.addEventListener('beforeunload', e => {
+  const sync = !insideNav && unsynced();
+  if (!pageBusy() && !sync) return;
+  e.preventDefault(); e.returnValue = true;   // Chrome không cho đổi câu hỏi, nên chọn ở lại thì hiện lý do
+  if (sync) setTimeout(() => toast('⚠ Còn đáp án hoặc thống kê chưa đồng bộ lên Google Drive. Bấm ô "Chưa đồng bộ" cạnh nút "Sửa đáp án" rồi hãy đóng trang.', 9000), 100);
+});
 
 async function grade(job) {
   const { card, force } = job;
@@ -1132,7 +1126,7 @@ function createCard({ file, kind, name, classId = '', className = '', student = 
       <span class="name" title="${esc(name)}">${esc(name)}</span>
       ${clsCtl}
       <input type="text" class="student" placeholder="${file ? 'Chọn học sinh ở thanh trên' : 'Chọn học sinh (bắt buộc)'}" value="${esc(student)}"${file ? ' readonly title="Đổi tên ở thanh trên"' : ''}>
-      ${file ? '<label class="pick" hidden title="Chọn ảnh này để bấm &quot;Copy ảnh đã chọn&quot;"><input type="checkbox"> Chọn</label>' : ''}
+      ${file ? '<label class="pick" hidden title="Chọn bài này để bấm nút &quot;Copy … đã chọn&quot;"><input type="checkbox"> Chọn</label>' : ''}
       <div class="actions"><button class="retry" title="Gọi Gemini chấm mới, bỏ qua kết quả đã lưu" ${file ? '' : 'hidden'}>Chấm lại</button>${card._source === 'inbox' ? '<button class="done-btn" title="Đã copy và gửi Zalo xong, ẩn card này">✓ Xong</button>' : ''}<button class="remove" title="Đóng card (không xoá lịch sử)">✕</button></div>
     </div>
     <div class="meta"></div>
@@ -1226,7 +1220,7 @@ function renderSpeaking(card, d) {
     <p class="muted" style="margin:8px 0 4px">AI nghe được: “${esc(d.transcript)}”</p>
     ${(endings || prons) ? `<ul class="issues">${endings}${prons}</ul>` : '<p class="muted">Không phát hiện lỗi đáng kể.</p>'}`;
   const save = editSaver(card);
-  body.append(messageBlock(d.edits?.message ?? d.message, message => save({ message })));
+  body.append(messageBlock(d.edits?.message ?? d.message, message => { save({ message }); updateCopyAll(); }));
 }
 
 // ---------- ngữ pháp ----------
@@ -1650,16 +1644,28 @@ const COPY_HELPER = 'http://127.0.0.1:8765/copy';
 const errorCards = () => uploadCards().filter(c => c._state === 'done' && c._kind === 'grammar' && c._errCanvas?.()).reverse();
 // ảnh có lỗi đã tick ô "Chọn" trên card
 const pickedCards = () => errorCards().filter(c => $('.pick input', c)?.checked);
+// bài phát âm có nhận xét. Copy bằng nút riêng, dạng chữ: clipboard có file ảnh thì Chrome bỏ hết phần chữ khi dán (đã thử 27/12/2026)
+const cardMsg = c => $('.msg', c)?.value.trim() || '';
+const msgCards = () => uploadCards().filter(c => c._state === 'done' && c._kind === 'speaking' && cardMsg(c)).reverse();
+const pickedMsgs = () => msgCards().filter(c => $('.pick input', c)?.checked);
 let copySource = errorCards;   // nhóm ảnh của lần copy gần nhất (cho nút Thử lại / Tải ảnh về máy)
 function updateCopyAll() {
-  const ok = new Set(errorCards());
-  uploadCards().forEach(c => { const p = $('.pick', c); if (p) p.hidden = !ok.has(c); });   // chỉ ảnh còn lỗi mới chọn được
-  const n = ok.size, k = pickedCards().length;
+  const imgs = errorCards(), ok = new Set([...imgs, ...msgCards()]);
+  uploadCards().forEach(c => { const p = $('.pick', c); if (p) p.hidden = !ok.has(c); });   // chỉ ảnh còn lỗi, bài phát âm có nhận xét mới chọn được
+  const n = imgs.length, k = pickedCards().length, m = pickedMsgs().length;
   $$('.copy-all').forEach(b => { b.disabled = !n || copyingAll; b.textContent = copyingAll ? 'Đang copy…' : `📋 Copy tất cả ảnh có lỗi${n ? ` (${n} ảnh)` : ''}`; });
   $$('.copy-picked').forEach(b => { b.disabled = !k || copyingAll; b.textContent = copyingAll ? 'Đang copy…' : `☑ Copy ảnh đã chọn${k ? ` (${k} ảnh)` : ''}`; });
+  $$('.copy-msgs').forEach(b => { b.disabled = !m; b.textContent = `☑ Copy nhận xét đã chọn${m ? ` (${m} bài)` : ''}`; });
 }
 let copyingAll = false;
 const imageName = card => { const s = $('.student', card).value.trim(); return !s || isNoName(s) ? 'bai' : s; };
+function copyPickedMsgs() {
+  const cards = pickedMsgs(); if (!cards.length) return;
+  const names = [...new Set(cards.map(c => $('.student', c).value.trim()))];
+  if (names.length > 1 && !confirm(`${cards.length} nhận xét này của nhiều học sinh: ${names.join(', ')}. Vẫn copy chung?`)) return;
+  navigator.clipboard.writeText(cards.map(cardMsg).join('\n\n'))
+    .then(() => toast(`Đã copy ${cards.length} nhận xét, dán vào Zalo bằng Ctrl+V`, 3000), e => toast('Không copy được nhận xét: ' + e.message, 4000));
+}
 async function copyAllImages(asked = false, source = copySource) {
   copySource = source;
   const cards = source(); if (!cards.length || copyingAll) return;
@@ -1712,6 +1718,7 @@ $('#chCopy').onclick = () => navigator.clipboard.writeText($('#chCmd').textConte
   .then(() => { $('#chCopy').textContent = '✓ Đã copy'; setTimeout(() => { $('#chCopy').textContent = 'Copy lệnh'; }, 1500); },
     () => getSelection().selectAllChildren($('#chCmd')));
 $$('.copy-all').forEach(b => { b.onclick = () => copyAllImages(false, errorCards); });
+$$('.copy-msgs').forEach(b => { b.onclick = copyPickedMsgs; });
 $$('.copy-picked').forEach(b => { b.onclick = () => copyAllImages(false, pickedCards); });
 
 // ---------- lưu kết quả vào đáp án ngữ pháp của lớp ----------

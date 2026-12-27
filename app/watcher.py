@@ -14,7 +14,7 @@ from pathlib import Path
 
 from fastapi.concurrency import run_in_threadpool
 
-from . import db, drive_sync, gemini, service
+from . import db, gemini, service
 
 log = logging.getLogger("watcher")
 
@@ -126,12 +126,6 @@ async def process(item_id: int) -> None:
     item = db.inbox_get(item_id)
     if not item or item["status"] != "pending":
         return
-    if item["class_name"]:   # luôn chấm theo đáp án mới nhất: chưa lấy được từ Drive thì chờ, không tính là một lần thử
-        try:
-            await run_in_threadpool(drive_sync.ensure_fresh, 30)
-        except drive_sync.DriveError as e:
-            db.inbox_update(item_id, error=f"Chờ lấy đáp án mới nhất: {e}", next_try_at=db.iso_after(1))
-            return
     db.inbox_update(item_id, status="grading", error="")
     try:
         path = INBOX_DIR / item["path"]

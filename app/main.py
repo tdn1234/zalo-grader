@@ -44,7 +44,6 @@ async def lifespan(_app):
     for t in tasks:
         t.cancel()
     watcher.stop()
-    await drive_sync.flush()
 
 
 app = FastAPI(title="Chấm bài tiếng Anh", lifespan=lifespan)
@@ -171,16 +170,6 @@ def sync_now():
     return drive_sync.status()
 
 
-@app.post("/api/sync/pull")
-def sync_pull():
-    """Lấy bản mới nhất từ Drive: gọi trước mỗi lượt chấm, khi mở ô sửa đáp án, khi mở trang thống kê."""
-    try:
-        drive_sync.ensure_fresh(max_age=5)
-        return {"ok": True, "error": "", **{k: v for k, v in drive_sync.status().items() if k != "error"}}
-    except drive_sync.DriveError as e:
-        return {**drive_sync.status(), "ok": False, "error": str(e)}
-
-
 # ---------- thống kê + bảng giá ----------
 class PriceIn(BaseModel):
     provider: str | None = None
@@ -259,10 +248,6 @@ class AppendAnswerIn(BaseModel):
 @app.post("/api/classes/{class_name}/grammar-answer")
 def append_grammar_answer(class_name: str, body: AppendAnswerIn):
     """Thêm đáp án một bài vào cuối đáp án ngữ pháp của lớp."""
-    try:   # thêm vào bản mới nhất, không phải bản cũ trong máy
-        drive_sync.ensure_fresh(max_age=5)
-    except drive_sync.DriveError as e:
-        log.warning("Thêm đáp án khi chưa lấy được bản mới nhất từ Drive: %s", e)
     cls = _bad_request(db.append_grammar_answer, class_name, body.text)
     if not cls:
         raise HTTPException(404, "Không tìm thấy lớp.")
