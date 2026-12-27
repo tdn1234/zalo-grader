@@ -3,6 +3,11 @@
 Cách đánh số: `MAJOR.MINOR.PATCH`. Thêm tính năng thì tăng số giữa (1.1.0), chỉ sửa lỗi thì tăng số cuối (1.0.1).
 Mỗi lần lên bản: sửa file `VERSION` và thêm mục mới **lên đầu** file này. App hiện số version ở đầu trang, bấm vào để xem file này.
 
+## 1.15.1 (27/12/2026)
+
+- **Sửa lỗi đồng bộ Google Drive báo "Invalid Credentials"**: xảy ra khi đồng hồ máy chạy nhanh lúc mới mở máy, thường gặp ở máy cài song song Windows và Ubuntu. App giờ tự xin khoá mới rồi thử lại, không cần đăng nhập lại.
+- Nếu Google vẫn từ chối thì app báo rõ là cần đăng nhập lại.
+
 ## 1.15.0 (27/12/2026)
 
 - **Xem ảnh gốc ngay khi vừa thả vào**: card ảnh hiện ảnh thu nhỏ trong lúc chờ chấm, đang chấm và khi báo lỗi. Bấm vào ảnh để xem ảnh lớn trong tab mới. Không gọi AI, không tốn token.

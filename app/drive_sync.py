@@ -7,6 +7,8 @@ KHÔNG đưa lên: ảnh bài làm, nhận xét, lịch sử chấm, API key.
 - Mỗi lần bấm đồng bộ: hỏi Drive file có đổi không -> tải file đã đổi -> GỘP vào DB (db.merge_*) -> nếu máy này còn dữ liệu
   mà Drive chưa có thì đẩy bản đã gộp lên. Luôn gộp trước khi đẩy nên không đè mất dữ liệu của máy khác.
 - File trên Drive hỏng: bỏ qua, báo lỗi, không đẩy đè lên.
+- Google từ chối khoá tạm mà rclone tưởng còn hạn (đồng hồ máy chạy nhanh lúc lấy khoá, hay gặp ở máy cài song song Windows):
+  đánh dấu khoá hết hạn để rclone xin khoá mới, thử lại một lần (_expire_token).
 - Chưa đăng nhập (python -m app.drive_login) hoặc đang MOCK thì tắt. DRIVE_REMOTE là đường dẫn trên máy thì dùng thư mục đó (test).
 """
 import asyncio
@@ -98,9 +100,38 @@ db.on_change = mark_changed
 
 
 # ---------- rclone ----------
+def _rejected(err: str) -> bool:
+    """Google trả 401: khoá tạm (access token) không dùng được nữa."""
+    low = err.lower()
+    return "invalid credentials" in low or "autherror" in low or "invalid authentication credentials" in low
+
+
+def _expire_token() -> bool:
+    """Ghi hạn khoá tạm về quá khứ để lần gọi sau rclone dùng refresh token xin khoá mới. False: không sửa được."""
+    cp = configparser.ConfigParser(interpolation=None)
+    name, tmp = REMOTE.split(":")[0], None
+    try:
+        cp.read_string(CONFIG.read_text(encoding="utf-8"))
+        token = json.loads(cp.get(name, "token"))
+        if not token.get("refresh_token"):
+            return False
+        token["expiry"] = "2000-01-01T00:00:00Z"
+        cp.set(name, "token", json.dumps(token))
+        fd, tmp = tempfile.mkstemp(dir=CONFIG.parent, prefix="rclone-")   # quyền 600; ghi xong mới thay để không hỏng file
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            cp.write(f)
+        os.replace(tmp, CONFIG)
+        return True
+    except (OSError, ValueError, AttributeError, configparser.Error) as e:
+        log.warning("Không sửa được hạn khoá Google Drive: %s", type(e).__name__)   # không ghi nội dung: có thể lẫn token
+        if tmp:
+            Path(tmp).unlink(missing_ok=True)
+        return False
+
+
 def _friendly(err: str) -> str:
     low = err.lower()
-    if any(s in low for s in ("invalid_grant", "token expired", "empty token", "couldn't fetch token", "unauthorized", "invalid_client")):
+    if _rejected(err) or any(s in low for s in ("invalid_grant", "token expired", "empty token", "couldn't fetch token", "unauthorized", "invalid_client")):
         return "Google Drive đã hết quyền truy cập, hãy chạy lại lệnh đăng nhập (xem README, mục Đồng bộ Google Drive)."
     if any(s in low for s in ("no such host", "dial tcp", "timeout", "connection", "network", "temporary failure")):
         return "Không kết nối được Google Drive."
@@ -110,8 +141,8 @@ def _friendly(err: str) -> str:
     return "Lỗi Google Drive: " + (lines[-1][:200] if lines else "không rõ")
 
 
-def _rclone(deadline: float, *args: str, missing_ok: bool = False) -> bytes | None:
-    """Chạy rclone. missing_ok: thư mục chưa có trên Drive (mã 3) -> None."""
+def _rclone(deadline: float, *args: str, missing_ok: bool = False, renew: bool = True) -> bytes | None:
+    """Chạy rclone. missing_ok: thư mục chưa có trên Drive (mã 3) -> None. renew: bị từ chối khoá thì xin khoá mới, thử lại 1 lần."""
     left = deadline - time.monotonic()
     if left <= 0:
         raise DriveError("Google Drive phản hồi quá chậm.")
@@ -126,6 +157,9 @@ def _rclone(deadline: float, *args: str, missing_ok: bool = False) -> bytes | No
     if p.returncode:
         err = p.stderr.decode(errors="replace")
         log.warning("rclone %s lỗi (%d): %s", args[0], p.returncode, err.strip()[-500:])
+        if renew and _rejected(err) and not _is_local() and _expire_token():
+            log.info("Khoá Google Drive bị từ chối, xin khoá mới rồi thử lại")
+            return _rclone(deadline, *args, missing_ok=missing_ok, renew=False)
         raise DriveError(_friendly(err))
     return p.stdout
 

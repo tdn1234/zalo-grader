@@ -1616,6 +1616,58 @@ def test_drive_sync_schedule():
         ds.reset()
 
 
+def test_drive_token_renew():
+    """Google từ chối khoá mà rclone tưởng còn hạn (đồng hồ chạy nhanh): đánh dấu hết hạn, thử lại đúng một lần."""
+    import configparser
+    import json
+    import subprocess
+    import time
+    from types import SimpleNamespace
+
+    from app import drive_sync as ds
+
+    real = ds.CONFIG, ds.REMOTE, ds.subprocess
+    conf = Path(tempfile.mkdtemp(prefix="grader-rclone-")) / "rclone.conf"
+    calls = []
+
+    def token():
+        cp = configparser.ConfigParser(interpolation=None)
+        cp.read(conf)
+        assert cp["gdrive"]["client_id"] == "id%1"             # các mục khác giữ nguyên
+        return json.loads(cp["gdrive"]["token"])
+
+    def setup(**extra):
+        calls.clear()
+        t = {"access_token": "cu", "expiry": "2099-01-01T00:00:00Z", **extra}
+        conf.write_text("[gdrive]\ntype = drive\nclient_id = id%1\ntoken = " + json.dumps(t) + "\n", encoding="utf-8")
+
+    def run(ok_after_renew, err=b"googleapi: Error 401\nReason: authError, Message: Invalid Credentials"):
+        def fake(cmd, **kw):
+            calls.append(cmd)
+            ok = ok_after_renew and token()["expiry"].startswith("2000-")
+            return SimpleNamespace(returncode=0 if ok else 1, stdout=b"[]", stderr=err)
+        ds.subprocess = SimpleNamespace(run=fake, TimeoutExpired=subprocess.TimeoutExpired)
+        try:
+            return ds._rclone(time.monotonic() + 30, "lsjson", ds.REMOTE)
+        except ds.DriveError as e:
+            return str(e)
+
+    try:
+        ds.CONFIG, ds.REMOTE = conf, "gdrive:zalo-grader"
+        setup(refresh_token="r")
+        assert run(True) == b"[]" and len(calls) == 2
+        assert token()["refresh_token"] == "r" and [p.name for p in conf.parent.iterdir()] == ["rclone.conf"]
+        setup(refresh_token="r")
+        assert "đăng nhập" in run(False) and len(calls) == 2   # xin khoá mới vẫn bị từ chối: báo đăng nhập lại, không lặp mãi
+        setup()
+        assert "đăng nhập" in run(True) and len(calls) == 1    # không có refresh token
+        setup(refresh_token="r")
+        assert "Không kết nối" in run(True, b"dial tcp: timeout") and len(calls) == 1
+        assert token()["expiry"].startswith("2099-")           # lỗi khác: không đụng vào khoá
+    finally:
+        ds.CONFIG, ds.REMOTE, ds.subprocess = real
+
+
 if __name__ == "__main__":
     tests = [v for k, v in list(globals().items()) if k.startswith("test_")]
     for t in tests:
