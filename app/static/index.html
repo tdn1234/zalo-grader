@@ -280,6 +280,7 @@
         <div class="muted" style="margin-bottom:6px">Lớp (bấm tên lớp để sửa danh sách học sinh) <span class="cls-sum" id="clsSumHead"></span></div>
         <div class="cls-list" id="clsList"></div>
         <form class="row" id="clsAddForm"><input type="text" id="clsNew" placeholder="Tên lớp mới, ví dụ k8.1"><button class="primary">+ Thêm</button></form>
+        <p class="error" id="clsErr" role="alert" hidden></p>
       </div>
       <div>
         <div class="muted" style="margin-bottom:6px" id="stuTitle"></div>
@@ -461,17 +462,24 @@ $('#clear').addEventListener('click', () => {
 const curClass = () => classes.find(c => String(c.id) === String(lastClass));
 const classById = id => allClasses.find(c => String(c.id) === String(id));
 const classUrl = c => '/api/classes/' + encodeURIComponent(c.id);   // id = tên lớp
-function classOptions(selected) {
+// c.name = ID, ví dụ "k6.1 (online)"; c.label = tên hiện trong tab ("k6.1"). Card, lịch sử, thống kê dùng c.name để không nhầm hai tab.
+function classOptions(selected, key = 'name') {
   return '<option value="">— Không chọn lớp —</option>' +
-    classes.map(c => `<option value="${esc(c.id)}" ${String(c.id) === String(selected) ? 'selected' : ''}>${esc(c.name)}</option>`).join('');
+    classes.map(c => `<option value="${esc(c.id)}" ${String(c.id) === String(selected) ? 'selected' : ''}>${esc(c[key])}</option>`).join('');
 }
 
 async function loadClasses(renamed = null) {   // renamed = { from, to }: giữ lựa chọn trên card khi đổi tên lớp
   try { allClasses = await api('/api/classes'); }
   catch (e) { toast('Không tải được danh sách lớp: ' + e.message); return; }
   classes = allClasses.filter(c => c.type === classType());
+  // Thêm lớp offline trùng tên lớp online: server đổi lớp online thành "<tên> (online)", lớp đang nhớ đổi theo
+  const on = LS.get('lastClassOnline', ''), moved = `${on} (online)`;
+  if (on && classById(on)?.type !== 'online' && classById(moved)) {
+    LS.set('lastClassOnline', moved);
+    if (classType() === 'online' && lastClass === on) lastClass = moved;
+  }
   if (lastClass && !curClass()) setLastClass('');
-  $('#clsSel').innerHTML = classOptions(lastClass);
+  $('#clsSel').innerHTML = classOptions(lastClass, 'label');
   renderHistoryClasses();
   $$('#cards .card').filter(c => c._source === 'upload').map(c => $('.card-cls', c)).forEach(s => { const v = renamed && s.value === renamed.from ? renamed.to : s.value; s.innerHTML = classOptions(v); });
   fillAnswerPanel();
@@ -496,7 +504,7 @@ function switchMode(next) {
   saveBeforeSwitch();
   $('#clear').click();
   const before = classType();
-  mode = next; stuDirty = false;
+  mode = next; stuDirty = false; clsError('');
   $$('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.mode === mode));
   $('#clsLbl').textContent = classType() === 'online' ? 'Lớp online:' : 'Lớp:';
   $('#dropVideo').textContent = mode === 'lesson' ? 'Video buổi học (tối đa 40 phút) → chỉ chấm phát âm của học sinh, luôn dùng Gemini' : 'Video, audio → chấm phát âm';
@@ -505,7 +513,7 @@ function switchMode(next) {
   $('#stuInp').value = ''; $('#stuInp')._acPicked = undefined;
   classes = allClasses.filter(c => c.type === classType());
   const want = LS.get(lastClassKey(), '');
-  $('#clsSel').innerHTML = classOptions(want);
+  $('#clsSel').innerHTML = classOptions(want, 'label');
   setLastClass(classes.some(c => String(c.id) === want) ? want : '');
   renderClsMgr();
 }
@@ -642,7 +650,7 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) upda
 // "Bin · k1.1": học sinh + lớp ở thanh trên; chưa chọn học sinh thì rỗng
 function whoLabel() {
   const s = $('#stuInp').value.trim();
-  const who = s ? [isNoName(s) ? '' : s, curClass()?.name].filter(Boolean).join(' · ') : '';
+  const who = s ? [isNoName(s) ? '' : s, curClass()?.label].filter(Boolean).join(' · ') : '';
   return who && mode !== 'offline' ? who + (mode === 'lesson' ? ' (buổi học)' : ' (online)') : who;
 }
 function updateTitle() {
@@ -817,11 +825,11 @@ function renderClsMgr() {
   updateClsSummary();
   if (!classes.some(c => String(c.id) === mgrClass)) { mgrClass = curClass() ? String(lastClass) : String(classes[0]?.id || ''); stuDirty = false; }
   $('#clsList').innerHTML = classes.length ? classes.map(c => `<div class="cls-item ${String(c.id) === mgrClass ? 'sel' : ''}" data-id="${esc(c.id)}">
-      <span class="nm">${esc(c.name)}</span><span class="cnt">${studentsOf(c).length} HS</span>
+      <span class="nm">${esc(c.label)}</span><span class="cnt">${studentsOf(c).length} HS</span>
       <button class="ren" title="Đổi tên lớp">✎</button><button class="del" title="Xoá lớp">🗑</button></div>`).join('')
     : '<div class="cls-item muted">Chưa có lớp nào</div>';
   const c = classes.find(c => String(c.id) === mgrClass);
-  $('#stuTitle').innerHTML = c ? `Học sinh lớp <b>${esc(c.name)}</b> (mỗi dòng một học sinh, chỉ lưu từ đầu tiên)` : 'Thêm một lớp để nhập danh sách học sinh';
+  $('#stuTitle').innerHTML = c ? `Học sinh lớp <b>${esc(c.label)}</b> (mỗi dòng một học sinh, chỉ lưu từ đầu tiên)` : 'Thêm một lớp để nhập danh sách học sinh';
   if (!stuDirty) $('#stuList').value = studentsOf(c).join('\n');
   $('#stuList').disabled = $('#stuSave').disabled = !c;
   $('#stuInfo').textContent = c ? `${studentsOf(c).length} học sinh` : '';
@@ -851,21 +859,22 @@ $('#clsList').onclick = async e => {
   }
   if (e.target.closest('.ren')) {
     const nm = $('.nm', item), input = document.createElement('input');
-    input.value = c.name; nm.replaceWith(input); input.focus(); input.select();
+    input.value = c.label; nm.replaceWith(input); input.focus(); input.select();
     let finished = false;
     const finish = async save => {
       if (finished) return; finished = true;
       const name = input.value.trim();
-      if (save && name && name !== c.name) {
+      if (save && name && name !== c.label) {
+        clsError('');
         try {
           const upd = await api(classUrl(c), sendJson('PUT', { name }));
           if (String(c.id) === mgrClass) mgrClass = String(upd.id);
           if (String(c.id) === lastClass) { lastClass = String(upd.id); LS.set(lastClassKey(), lastClass); }
-          toast('Đã đổi tên lớp thành ' + upd.name);
+          toast('Đã đổi tên lớp thành ' + upd.label);
           await loadClasses({ from: String(c.id), to: String(upd.id) });
           return;
         }
-        catch (err) { toast(err.message); }
+        catch (err) { clsError(`Chưa đổi được tên lớp ${c.label}: ${err.message}`); }
       }
       await loadClasses();
     };
@@ -878,16 +887,20 @@ $('#clsList').onclick = async e => {
   mgrClass = item.dataset.id; stuDirty = false; renderClsMgr();
 };
 
+// Lỗi thêm / đổi tên lớp: giữ dưới ô nhập đến khi gõ lại (toast tắt nhanh quá, giáo viên không kịp đọc)
+function clsError(t) { $('#clsErr').textContent = t; $('#clsErr').hidden = !t; $('#clsNew').classList.toggle('need', !!t); }
+$('#clsNew').oninput = () => clsError('');
 $('#clsAddForm').onsubmit = async e => {
   e.preventDefault();
   const name = $('#clsNew').value.trim(); if (!name) return;
   if (!confirmStuDiscard()) return;
+  clsError('');
   try {
     const c = await api('/api/classes', sendJson('POST', { name, type: classType() }));
     $('#clsNew').value = ''; mgrClass = String(c.id); stuDirty = false;
-    await loadClasses(); toast(`Đã thêm lớp ${c.name}`);
+    await loadClasses(); toast(`Đã thêm lớp ${c.label}`);
     $('#stuList').focus();
-  } catch (err) { toast(err.message); }
+  } catch (err) { clsError(err.message); }
 };
 
 async function saveStudents(c, text) {
@@ -962,7 +975,7 @@ function acShow(input) {
     ? `<div class="none" data-i="${i}">${NO_NAME}<span class="cl">không ghi tên lên ảnh</span></div>`
     : it.type === 'add'
     ? `<div class="add" data-i="${i}">+ Thêm "${esc(it.name.split(/\s+/)[0])}" vào lớp ${esc(it.cls.name)}</div>`
-    : `<div data-i="${i}" class="${i === acIdx ? 'act' : ''}">${esc(it.name)}${it.label ? `<span class="cl">${esc(it.cls.name)}</span>` : ''}</div>`).join('');
+    : `<div data-i="${i}" class="${i === acIdx ? 'act' : ''}">${esc(it.name)}${it.label ? `<span class="cl">${esc(it.cls.label)}</span>` : ''}</div>`).join('');
   const r = input.getBoundingClientRect();
   Object.assign(acBox.style, { left: (r.left + scrollX) + 'px', top: (r.bottom + scrollY + 2) + 'px', minWidth: r.width + 'px' });
   acBox.hidden = false;

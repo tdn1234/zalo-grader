@@ -3,6 +3,13 @@
 Cách đánh số: `MAJOR.MINOR.PATCH`. Thêm tính năng thì tăng số giữa (1.1.0), chỉ sửa lỗi thì tăng số cuối (1.0.1).
 Mỗi lần lên bản: sửa file `VERSION` và thêm mục mới **lên đầu** file này. App hiện số version ở đầu trang, bấm vào để xem file này.
 
+## 1.17.0 (27/12/2026)
+
+- **Lớp Offline và lớp Online được đặt cùng tên**, ví dụ cả hai tab đều có k6.1. Học sinh, đáp án, lịch sử và thống kê của hai lớp tách riêng.
+- Tab Online và tab Buổi học online hiện "k6.1". Trên card, trong lịch sử và trang thống kê, lớp này ghi là **"k6.1 (online)"** để không nhầm. Dùng thư mục theo dõi thì đặt tên thư mục là `k6.1 (online)`.
+- Thêm lớp Offline trùng tên một lớp Online có sẵn cũng được: lớp Online tự chuyển sang tên có đuôi "(online)", dữ liệu giữ nguyên.
+- **Lỗi khi thêm hoặc đổi tên lớp** hiện bằng chữ đỏ ngay dưới ô nhập và giữ đến khi bạn gõ lại, không còn tắt sau 2 giây.
+
 ## 1.16.0 (27/12/2026)
 
 - **Thông báo khi chấm xong một học sinh**: khi mọi bài đã bấm chấm trong tab đều xong mà bạn đang ở tab hoặc cửa sổ khác, máy hiện một thông báo có tên học sinh, lớp và số bài. Bấm vào thông báo để mở đúng tab đó. Có bài lỗi thì thông báo ghi rõ.

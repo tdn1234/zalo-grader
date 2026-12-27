@@ -2,7 +2,9 @@
 
 - Tên lớp là ID (không phân biệt hoa thường). Không lưu đáp án ở đây (đáp án ở DB, bảng class_answers).
 - Học sinh lưu bằng nickname: mỗi dòng chỉ giữ TỪ ĐẦU TIÊN ("Bin Nguyễn" -> "Bin"), không có tên trùng trong một lớp.
-- Lớp online có thêm "type": "online" (tab Online trên giao diện), lớp offline không ghi gì. Tên lớp không được trùng giữa hai loại.
+- Lớp online có thêm "type": "online" (tab Online trên giao diện), lớp offline không ghi gì. 
+  Tên lưu trong file luôn khác nhau vì là ID; hai tab muốn cùng tên thì lớp online lưu thêm đuôi: "k6.1 (online)",
+  tab Online vẫn hiện "k6.1" (label()).
 - Mỗi lần đọc đều so mtime/kích thước file: file đổi (git pull, sửa tay) thì nạp lại toàn bộ, thay hẳn dữ liệu cũ.
 - Ghi file tạm rồi đổi tên (không bao giờ để file ghi dở), sắp xếp lớp tự nhiên để diff git gọn.
 """
@@ -16,6 +18,7 @@ from pathlib import Path
 CLASSES_FILE = Path(os.getenv("CLASSES_FILE") or Path(__file__).resolve().parent.parent / "lop-hoc" / "classes.json")
 VERSION = 1
 OFFLINE, ONLINE = "offline", "online"
+ONLINE_SUFFIX = " (online)"
 
 _lock = threading.RLock()
 _cache: dict = {"sig": None, "path": None, "classes": []}
@@ -145,8 +148,34 @@ def _copy(c: dict) -> dict:
     return {"name": c["name"], "type": c["type"], "students": list(c["students"])}
 
 
-def _exists_msg(c: dict) -> str:
-    return f"Lớp {c['name']} đã tồn tại ở tab {'Online' if c['type'] == ONLINE else 'Offline'}. Hãy đặt tên khác."
+def _strip_suffix(name: str) -> str:
+    return re.sub(r"\s*\(online\)$", "", name, flags=re.IGNORECASE) or name
+
+
+def label(c: dict) -> str:
+    """Tên hiện trong tab của lớp: lớp online bỏ đuôi "(online)"."""
+    return _strip_suffix(c["name"]) if c["type"] == ONLINE else c["name"]
+
+
+def _resolve(name: str, type: str, others: list[dict]) -> str:
+    """Tên sẽ lưu cho lớp mới / lớp đổi tên. Trùng tên trong cùng một tab -> ValueError.
+    Lớp online trùng tên lớp offline -> thêm đuôi "(online)"."""
+    name = check_class_name(name)
+    if type == OFFLINE and _strip_suffix(name) != name:
+        raise ValueError('Đuôi "(online)" chỉ dùng cho lớp ở tab Online. Hãy đặt tên khác.')
+    shown = label({"name": name, "type": type})
+    same = next((c for c in others if c["type"] == type and label(c).lower() == shown.lower()), None)
+    if same:
+        raise ValueError(f"Lớp {label(same)} đã có ở tab {'Online' if type == ONLINE else 'Offline'}. Hãy đặt tên khác.")
+    if any(c["name"].lower() == name.lower() for c in others):
+        name = shown + ONLINE_SUFFIX
+    return name
+
+
+def online_blocking(name: str) -> dict | None:
+    """Lớp online đang giữ đúng tên này: phải đổi sang tên có đuôi trước khi tạo lớp offline cùng tên."""
+    c = get(check_class_name(name))
+    return c if c and c["type"] == ONLINE else None
 
 
 def list_classes() -> list[dict]:
@@ -170,29 +199,22 @@ def write_all(classes: list[dict]) -> None:
 
 
 def create(name: str, type: str = OFFLINE) -> dict:
-    name = check_class_name(name)
     if type not in (OFFLINE, ONLINE):
         raise ValueError("Loại lớp không hợp lệ.")
     with _lock:
         classes = _load()
-        same = next((c for c in classes if c["name"].lower() == name.lower()), None)
-        if same:
-            raise ValueError(_exists_msg(same))
+        name = _resolve(name, type, classes)
         _write([*classes, {"name": name, "type": type, "students": []}])
     return get(name)
 
 
 def rename(old: str, new: str) -> dict:
-    new = check_class_name(new)
     with _lock:
         classes = [_copy(c) for c in _load()]
         cur = next((c for c in classes if c["name"].lower() == old.strip().lower()), None)
         if cur is None:
             raise KeyError(old)
-        same = next((c for c in classes if c is not cur and c["name"].lower() == new.lower()), None)
-        if same:
-            raise ValueError(_exists_msg(same))
-        cur["name"] = new
+        new = cur["name"] = _resolve(new, cur["type"], [c for c in classes if c is not cur])
         _write(classes)
     return get(new)
 

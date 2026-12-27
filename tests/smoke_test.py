@@ -1387,9 +1387,8 @@ def test_online_classes():
         assert c["type"] == "online" and client.post("/api/classes", json={"name": "off1"}).json()["type"] == "offline"
         client.put("/api/classes/on1", json={"students": "Bin\nTôm", "grammar_answer": "1. goes", "type": "offline"})
         client.put("/api/classes/off1", json={"students": "Bin"})
-        r = client.post("/api/classes", json={"name": "ON1"})                    # tên lớp không trùng giữa hai tab
+        r = client.post("/api/classes", json={"name": "ON1", "type": "online"})  # cùng một tab: không được trùng tên
         assert r.status_code == 400 and "Online" in r.json()["detail"]
-        assert client.put("/api/classes/on1", json={"name": "Off1"}).status_code == 400
         assert client.post("/api/classes", json={"name": "x1", "type": "khac"}).status_code == 400
         c = client.put("/api/classes/on1", json={"name": "on2"}).json()          # đổi tên: vẫn là lớp online, giữ đáp án
         assert (c["type"], c["students"], c["grammar_answer"]) == ("online", "Bin\nTôm", "1. goes")
@@ -1406,6 +1405,50 @@ def test_online_classes():
         assert [(x["class_name"], x["online"], x["count"]) for x in on["classes"]] == [("on2", True, 1)]
         assert "on2" not in [x["class_name"] for x in off["classes"]] and not any(x["online"] for x in off["classes"])
         assert on["total"]["calls"] + off["total"]["calls"] == both["total"]["calls"]
+    finally:
+        classes_store.write_all([{"name": n} for n in db.DEFAULT_CLASSES])
+
+
+def test_same_name_both_tabs():
+    """Offline và Online cùng tên: lớp online lưu "<tên> (online)", hiện tên ngắn; học sinh, đáp án, lịch sử, thống kê tách riêng."""
+    from app import classes_store, db
+
+    add = lambda name, type="offline": client.post("/api/classes", json={"name": name, "type": type})  # noqa: E731
+    put = lambda cls, **f: client.put(f"/api/classes/{cls}", json=f)  # noqa: E731
+    get = lambda name: next(c for c in client.get("/api/classes").json() if c["name"] == name)  # noqa: E731
+    try:
+        # đã có bên Offline, thêm bên Online
+        put("k6.1", students="Bin", grammar_answer="off")
+        c = add("K6.1", "online").json()
+        assert (c["id"], c["label"], c["type"], c["students"], c["grammar_answer"]) == ("K6.1 (online)", "K6.1", "online", "", "")
+        put(c["id"], students="Bin\nNa", grammar_answer="on")
+        assert (get("k6.1")["students"], get("k6.1")["grammar_answer"]) == ("Bin", "off")
+        assert (get(c["id"])["students"], get(c["id"])["grammar_answer"]) == ("Bin\nNa", "on")
+        for name in ("k6.1", "k6.1 (online)"):
+            assert add(name, "online").status_code == 400
+        assert add("k6.1").status_code == 400 and add("moi (online)").status_code == 400
+        assert put(c["id"], name="k6.1").json()["students"] == "Bin\nNa"          # đổi hoa thường, vẫn là lớp online
+        assert get("k6.1 (online)")["grammar_answer"] == "on"
+
+        # đã có bên Online, thêm bên Offline: lớp online nhường tên, dữ liệu đi theo
+        add("z1", "online")
+        put("z1", students="Tom", grammar_answer="1. on", speaking_answer="Hi")
+        r = client.post("/api/grammar", files={"file": ("z1.jpg", _img((231, 240, 201)), "image/jpeg")}, data={"class_id": "z1", "student": "Tom"})
+        assert r.status_code == 200, r.text
+        c = add("z1").json()
+        assert (c["type"], c["students"], c["grammar_answer"], c["speaking_answer"]) == ("offline", "", "", "")
+        o = get("z1 (online)")
+        assert (o["label"], o["type"], o["students"], o["grammar_answer"], o["speaking_answer"]) == ("z1", "online", "Tom", "1. on", "Hi")
+        assert [x["class_name"] for x in client.get("/api/history?q=z1.jpg&group=online").json()] == ["z1 (online)"]
+        assert "z1 (online)" in [x["class_name"] for x in client.get("/api/stats?group=online").json()["classes"]]
+        with db._conn() as con:   # tên cũ còn dòng trống có dấu thời gian mới, để Drive không trả đáp án online về lớp offline
+            old, new = (con.execute("SELECT * FROM class_answers WHERE name = ?", (n,)).fetchone() for n in ("z1", "z1 (online)"))
+        assert old["grammar_answer"] == "" and old["grammar_at"] and new["grammar_at"]
+
+        # đổi tên cũng theo quy tắc trên
+        add("z2", "online")
+        assert put("z1", name="z2").json()["type"] == "offline" and get("z2 (online)")["type"] == "online"
+        assert put("z1 (online)", name="z2").status_code == 400
     finally:
         classes_store.write_all([{"name": n} for n in db.DEFAULT_CLASSES])
 

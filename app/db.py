@@ -278,7 +278,7 @@ def answer_hash(answer: str) -> str:
 
 
 # ---------- lớp (JSON, classes_store) + đáp án (DB) ----------
-# Lớp trả về cho API/service: {"id": tên lớp, "name", "type": "offline"/"online", "students": "mỗi dòng một tên", "speaking_answer", "grammar_answer", "updated_at"}
+# Lớp trả về cho API/service: {"id": tên lớp, "name", "label": tên hiện trong tab (lớp online bỏ đuôi "(online)"), "type": "offline"/"online", "students": "mỗi dòng một tên", "speaking_answer", "grammar_answer", "updated_at"}
 def _answers() -> dict[str, dict]:
     with _conn() as con:
         return {r["name"].lower(): dict(r) for r in con.execute("SELECT * FROM class_answers")}
@@ -286,7 +286,7 @@ def _answers() -> dict[str, dict]:
 
 def _merge(c: dict, ans: dict | None) -> dict:
     ans = ans or {}
-    return {"id": c["name"], "name": c["name"], "type": c["type"], "students": "\n".join(c["students"]),
+    return {"id": c["name"], "name": c["name"], "label": classes_store.label(c), "type": c["type"], "students": "\n".join(c["students"]),
             "speaking_answer": ans.get("speaking_answer", ""), "grammar_answer": ans.get("grammar_answer", ""),
             "updated_at": ans.get("updated_at", "")}
 
@@ -308,7 +308,26 @@ def get_class_by_name(name: str) -> dict | None:
 get_class = get_class_by_name   # tên lớp chính là ID
 
 
+def _free_name(name: str) -> None:
+    """Sắp có lớp OFFLINE tên này: lớp online đang giữ tên thì chuyển sang "<tên> (online)" kèm đáp án, lịch sử, thống kê."""
+    c = classes_store.online_blocking(name)
+    if not c:
+        return
+    old, new = c["name"], classes_store.rename(c["name"], c["name"] + classes_store.ONLINE_SUFFIX)["name"]
+    with _conn() as con:
+        r = con.execute("SELECT speaking_answer, grammar_answer FROM class_answers WHERE name = ?", (old,)).fetchone()
+        if r:   # tên cũ để trống (không xoá dòng): nếu không, lần đồng bộ sau lấy đáp án online từ Drive gán cho lớp offline
+            _set_answers(con, new, dict(r))
+            _set_answers(con, old, {"speaking_answer": "", "grammar_answer": ""})
+        con.execute("UPDATE grading_stats SET class_name = ?, updated_at = ? WHERE class_name = ? COLLATE NOCASE", (new, _stamp(), old))
+        for table in ("results", "inbox"):
+            con.execute(f"UPDATE {table} SET class_name = ? WHERE class_name = ? COLLATE NOCASE", (new, old))
+    _changed()
+
+
 def create_class(name: str, type: str = classes_store.OFFLINE) -> dict:
+    if type == classes_store.OFFLINE:
+        _free_name(name)
     c = classes_store.create(name, type)
     return get_class_by_name(c["name"])
 
@@ -343,6 +362,8 @@ def update_class(class_name: str, **fields) -> dict | None:
         classes_store.set_students(cur["name"], fields["students"])
     new_name = fields.get("name")
     if new_name is not None and " ".join(new_name.split()) != cur["name"]:
+        if cur["type"] == classes_store.OFFLINE:
+            _free_name(new_name)
         renamed = classes_store.rename(cur["name"], new_name)
         with _conn() as con:
             left = con.execute("SELECT max(speaking_at, grammar_at) FROM class_answers WHERE name = ?",
