@@ -2315,6 +2315,7 @@ async function loadModels() {
     minute: `<span class="wait">Hết lượt theo phút, đến ${hhmm(m.until)}</span>`,
     day: `<span class="wait">Hết lượt hôm nay, có lại lúc ${hhmm(m.until)}</span>`,
     server: `<span class="wait">Server bận, thử lại lúc ${hhmm(m.until)}</span>`,
+    timeout: `<span class="wait">Trả lời quá chậm, thử lại lúc ${hhmm(m.until)}</span>`,
     unavailable: '<span class="off">Không dùng được (bỏ qua đến khi khởi động lại app)</span>',
     rate: `<span class="wait">Giới hạn tốc độ, thử lại lúc ${hhmm(m.until)}</span>`,
     quota: '<span class="off">Hết gói miễn phí của model này</span>',

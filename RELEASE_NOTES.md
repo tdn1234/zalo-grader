@@ -3,6 +3,13 @@
 Cách đánh số: `MAJOR.MINOR.PATCH`. Thêm tính năng thì tăng số giữa (1.1.0), chỉ sửa lỗi thì tăng số cuối (1.0.1).
 Mỗi lần lên bản: sửa file `VERSION` và thêm mục mới **lên đầu** file này. App hiện số version ở đầu trang, bấm vào để xem file này.
 
+## 1.20.2 (28/12/2026)
+
+- **Sửa lỗi bài chấm treo nhiều phút**: trước đây Gemini không trả lời thì app chờ mãi và các bài sau phải xếp hàng. Giờ mỗi lần gọi chờ tối đa **90 giây** (buổi học dài 5 phút), quá giờ thì tự chuyển sang model tiếp theo và tạm bỏ qua model bị treo 2 phút.
+- Đang chọn "Gemini (miễn phí → trả phí khi hết lượt)" mà mọi model miễn phí đều quá chậm thì app chấm bằng **key trả phí**. Không muốn tốn tiền thì chọn "Gemini (chỉ miễn phí)".
+- Nút **Model** ghi "Trả lời quá chậm" ở model đang bị bỏ qua. Đổi thời gian chờ bằng `GEMINI_TIMEOUT` và `LESSON_TIMEOUT` trong `.env`.
+- **Sửa lỗi 500 ngay sau khi mở app** khi chấm nhiều bài cùng lúc.
+
 ## 1.20.1 (27/12/2026)
 
 - **Sửa trạng thái model sai sau khi khởi động lại app**: app nhớ model nào đã hết lượt hôm nay, không còn hiện "Sẵn sàng" rồi chấm mới báo hết lượt. Bài đầu tiên cũng không phải thử lại các model đã hết lượt.

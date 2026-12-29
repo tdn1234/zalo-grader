@@ -662,6 +662,104 @@ def test_model_rotation():
         gemini._state.clear()
 
 
+def test_gemini_timeout():
+    """Gọi thật qua SDK tới server giả trên máy: model "slow" không trả lời -> hết giờ, đổi model ngay, không thử lại."""
+    import json
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    from google import genai
+    from pydantic import BaseModel
+
+    from app import gemini as g
+
+    class Out(BaseModel):
+        ok: bool
+
+    calls, release = [], threading.Event()
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self):
+            self.rfile.read(int(self.headers["Content-Length"]))
+            model = self.path.split("/models/")[1].split(":")[0]
+            calls.append((self.path.split("/")[1], model, self.headers["x-goog-api-key"]))
+            if model.startswith("slow"):
+                release.wait(20)
+                return
+            code = 504 if model == "gateway" else 200
+            body = {"error": {"code": 504, "status": "DEADLINE_EXCEEDED", "message": "Deadline expired"}} if code == 504 else \
+                {"candidates": [{"content": {"role": "model", "parts": [{"text": '{"ok": true}'}]}, "finishReason": "STOP"}]}
+            data = json.dumps(body).encode()
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def log_message(self, *_a):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    names = ("GEMINI_API_KEY", "GOOGLE_GEMINI_BASE_URL")
+    env = {k: os.environ.get(k) for k in names}
+    real = g.MODELS, g.TIMEOUT, g.PAID_KEY, g.PAID_MODELS, g.allow_paid, g.paid_first, genai.Client
+    try:
+        os.environ.update(GEMINI_API_KEY="free", GOOGLE_GEMINI_BASE_URL=f"http://127.0.0.1:{server.server_port}")
+        g._clients.clear(); g._state.clear()
+        g.TIMEOUT, g.PAID_KEY, g.allow_paid, g.paid_first = 1, "", False, False
+
+        # hết giờ và 504: mỗi model gọi đúng 1 lần rồi sang model sau; bài kế tiếp bỏ qua model bị treo
+        g.MODELS = ["slow", "gateway", "good"]
+        started = time.monotonic()
+        res, usage = g.generate_json(["x"], Out, "sys")
+        assert res.ok and usage["model"] == "good" and time.monotonic() - started < 10
+        assert calls == [("v1beta", m, "free") for m in g.MODELS]
+        assert [m["status"] for m in g.models_status()["models"]] == ["timeout", "timeout", "ready"]
+        g.generate_json(["x"], Out, "sys")
+        assert len(calls) == 4 and calls[-1][1] == "good"
+
+        # mọi model miễn phí đều treo: chỉ miễn phí -> báo quá chậm, trang web được tự thử lại; có key trả phí -> dùng key đó
+        g._state.clear(); calls.clear()
+        g.MODELS = ["slow"]
+        try:
+            g.generate_json(["x"], Out, "sys"); raise AssertionError("phải lỗi")
+        except g.GeminiError as e:
+            assert "quá chậm" in str(e) and e.retryable and 0 < e.retry_at - time.time() <= 120
+        g._state.clear(); calls.clear()
+        g.PAID_KEY, g.PAID_MODELS, g.allow_paid = "paid", ["good"], True
+        assert g.generate_json(["x"], Out, "sys")[1]["paid"] is True
+        assert [c[1:] for c in calls] == [("slow", "free"), ("good", "paid")]
+
+        # nhiều bài đầu tiên cùng lúc: chỉ tạo một client
+        made = []
+
+        def slow_client(**kw):
+            made.append(1)
+            time.sleep(0.1)
+            return real[-1](**kw)
+
+        genai.Client = slow_client
+        g._clients.clear()
+        with ThreadPoolExecutor(5) as ex:
+            assert len({id(c) for c in ex.map(lambda _i: g._get_client(), range(5))}) == 1
+        assert len(made) == 1
+
+        # .env điền sai thì dùng mặc định, không thành chờ mãi
+        for raw, want in (("", 90), ("0", 90), ("abc", 90), ("-5", 90), ("45", 45)):
+            os.environ["GEMINI_TIMEOUT"] = raw
+            assert g.timeout_from_env("GEMINI_TIMEOUT", 90) == want, raw
+    finally:
+        os.environ.pop("GEMINI_TIMEOUT", None)
+        release.set()
+        server.shutdown()
+        g.MODELS, g.TIMEOUT, g.PAID_KEY, g.PAID_MODELS, g.allow_paid, g.paid_first, genai.Client = real
+        g._clients.clear(); g._state.clear()
+        for k, v in env.items():
+            os.environ.pop(k, None) if v is None else os.environ.__setitem__(k, v)
+
+
 def test_day_quota_survives_restart():
     import json as _j
     import time as _t

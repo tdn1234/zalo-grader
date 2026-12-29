@@ -20,6 +20,7 @@ log = logging.getLogger("lesson")
 MAX_UPLOAD_MB = int(os.getenv("LESSON_MAX_UPLOAD_MB") or 1024)
 MAX_MINUTES = 40        # âm thanh gửi kèm trong request (giới hạn 20 MB) và token tăng theo độ dài
 FFMPEG_TIMEOUT = 600
+AI_TIMEOUT = gemini.timeout_from_env("LESSON_TIMEOUT", 300)   # âm thanh dài nên chờ AI lâu hơn video ngắn
 MIN_ERRORS, MAX_ERRORS = speaking.error_range("LESSON", 5, 10)
 
 
@@ -96,7 +97,7 @@ def grade(src: Path, answer: str = "") -> tuple[LessonResult, dict]:
             parts.append(prompts_lesson.ANSWER.format(answer=answer.strip()))
         parts.append(prompts_lesson.REQUEST)
         result, usage = gemini.generate_json(parts, LessonResult,
-                                             prompts_lesson.system(random.randint(MIN_ERRORS, MAX_ERRORS)))
+                                             prompts_lesson.system(random.randint(MIN_ERRORS, MAX_ERRORS)), timeout=AI_TIMEOUT)
     return clean(result, seconds), {**usage, "audio_seconds": round(seconds)}
 
 

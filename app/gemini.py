@@ -48,12 +48,29 @@ paid_first = False  # lựa chọn "Gemini (chỉ trả phí, nhanh)": gọi key
 QUOTA_TZ = ZoneInfo("America/Los_Angeles")  # Google đặt lại hạn mức ngày theo giờ Thái Bình Dương
 MINUTE_COOLDOWN = 60
 SERVER_COOLDOWN = 30
+TIMEOUT_COOLDOWN = 120  # model bị treo: bỏ qua lâu hơn để các bài sau không phải chờ lại từ đầu
+
+
+def timeout_from_env(name: str, default: int) -> int:
+    """Số giây chờ AI trả lời. Điền sai hoặc quá nhỏ (0 sẽ thành chờ mãi) thì cảnh báo và dùng mặc định."""
+    raw = os.getenv(name, "").strip()
+    if not raw:
+        return default
+    if raw.isdecimal() and int(raw) >= 10:
+        return int(raw)
+    log.warning("%s=%r không hợp lệ (số giây, từ 10 trở lên), dùng mặc định %d", name, raw, default)
+    return default
+
+
+# SDK mặc định chờ vô hạn: Gemini treo thì bài chấm treo theo và giữ luôn chỗ trong hàng đợi (28/12/2026)
+TIMEOUT = timeout_from_env("GEMINI_TIMEOUT", 90)
 
 _clients: dict[bool, object] = {}  # paid -> client
+_client_lock = threading.Lock()
 _lock = threading.Lock()
 _paid_lock = threading.Lock()
 _paid_inflight = 0  # bài trả phí đang gọi dở: giữ chỗ để nhiều bài cùng lúc không vượt PAID_DAILY_LIMIT
-_state: dict[str, dict] = {}  # model -> {"status": minute|day|server|unavailable, "until": epoch, "error": str}
+_state: dict[str, dict] = {}  # model -> {"status": minute|day|server|timeout|unavailable, "until": epoch, "error": str}
 
 
 class GeminiError(Exception):
@@ -69,16 +86,18 @@ class GeminiError(Exception):
 
 
 def _get_client(paid: bool = False):
-    if paid not in _clients:
-        from google import genai
+    # Khoá: hai bài đầu tiên cùng tạo client thì client bị thay thế sẽ tự đóng khi đang dùng ("client has been closed")
+    with _client_lock:
+        if paid not in _clients:
+            from google import genai
 
-        key = PAID_KEY if paid else os.getenv("GEMINI_API_KEY", "").strip()
-        if not key:
-            raise GeminiError("Chưa cấu hình " + ("GEMINI_API_KEY_PAID" if paid else "GEMINI_API_KEY") + " trong file .env")
-        # SDK mới mặc định gọi API v1, nhưng alias kiểu "gemini-flash-latest" chỉ có trên v1beta.
-        api_version = os.getenv("GEMINI_API_VERSION", "v1beta")
-        _clients[paid] = genai.Client(api_key=key, http_options={"api_version": api_version})
-    return _clients[paid]
+            key = PAID_KEY if paid else os.getenv("GEMINI_API_KEY", "").strip()
+            if not key:
+                raise GeminiError("Chưa cấu hình " + ("GEMINI_API_KEY_PAID" if paid else "GEMINI_API_KEY") + " trong file .env")
+            # SDK mới mặc định gọi API v1, nhưng alias kiểu "gemini-flash-latest" chỉ có trên v1beta.
+            api_version = os.getenv("GEMINI_API_VERSION", "v1beta")
+            _clients[paid] = genai.Client(api_key=key, http_options={"api_version": api_version})
+        return _clients[paid]
 
 
 def paid_used_today() -> int:
@@ -252,11 +271,14 @@ def models_status() -> dict:
 
 def _all_exhausted_error(now: float, note: str = "") -> GeminiError:
     with _lock:
-        waits = [st["until"] for st in _state.values() if st["status"] != "unavailable" and st["until"] > now]
+        active = [st for st in _state.values() if st["status"] != "unavailable" and st["until"] > now]
+    waits = [st["until"] for st in active]
     if not waits:
         return GeminiError("Không model Gemini nào dùng được. Kiểm tra GEMINI_MODELS và API key trong .env." + note, 400)
     retry_at = min(waits)
     hhmm = datetime.fromtimestamp(retry_at, ZoneInfo("Asia/Ho_Chi_Minh")).strftime("%H:%M")
+    if any(st["status"] == "timeout" for st in active):
+        return GeminiError(f"Gemini đang quá tải, trả lời quá chậm. Thử lại sau {hhmm}.{note}", 429, retry_at)
     return GeminiError(f"Hết lượt tất cả model Gemini, có lượt lại khoảng {hhmm}.{note}", 429, retry_at)
 
 
@@ -265,8 +287,14 @@ def _call_model(model: str, parts: list, config, paid: bool = False):
     return _get_client(paid).models.generate_content(model=model, contents=parts, config=config)
 
 
-def generate_json(parts: list, schema: type[BaseModel], system: str) -> tuple[BaseModel, dict]:
-    """parts: danh sách types.Part / str. Trả về (instance của schema, usage token có tên model đã chấm)."""
+def _is_timeout(e: Exception) -> bool:
+    """Hết giờ chờ. SDK dùng httpx hoặc httpx2 tuỳ phiên bản nên so theo tên lớp, khỏi phụ thuộc thư viện nào."""
+    return any(c.__name__ == "TimeoutException" for c in type(e).__mro__)
+
+
+def generate_json(parts: list, schema: type[BaseModel], system: str, timeout: int | None = None) -> tuple[BaseModel, dict]:
+    """parts: danh sách types.Part / str. Trả về (instance của schema, usage token có tên model đã chấm).
+    timeout: số giây chờ mỗi lần gọi (mặc định TIMEOUT)."""
     from google.genai import types
 
     config = types.GenerateContentConfig(
@@ -274,6 +302,7 @@ def generate_json(parts: list, schema: type[BaseModel], system: str) -> tuple[Ba
         response_mime_type="application/json",
         response_schema=schema,
         temperature=0.2,
+        http_options=types.HttpOptions(timeout=int((timeout or TIMEOUT) * 1000)),  # mili giây
     )
     day = quota_day()
     use_paid = allow_paid and bool(PAID_KEY)
@@ -302,6 +331,11 @@ def generate_json(parts: list, schema: type[BaseModel], system: str) -> tuple[Ba
     raise _all_exhausted_error(time.time(), note)
 
 
+def _mark_timeout(key: str, error: str) -> None:
+    _mark(key, "timeout", time.time() + TIMEOUT_COOLDOWN, error)
+    log.warning("%s trả lời quá chậm, chuyển model tiếp theo", key)
+
+
 def _try_models(models: list[str], parts: list, config, schema: type[BaseModel], day: str, paid: bool):
     """Thử lần lượt các model; trả (kết quả, usage) hoặc None nếu tất cả hết lượt / không dùng được."""
     from google.genai import errors
@@ -312,7 +346,7 @@ def _try_models(models: list[str], parts: list, config, schema: type[BaseModel],
         with _lock:
             if not _available(key, time.time()):
                 continue
-        for attempt in range(2):  # lỗi 5xx: thử lại cùng model 1 lần
+        for attempt in range(2):  # lỗi 5xx: thử lại cùng model 1 lần (hết giờ chờ thì không)
             try:
                 res = _call_model(model, parts, config, paid=True) if paid else _call_model(model, parts, config)
             except errors.APIError as e:
@@ -323,6 +357,9 @@ def _try_models(models: list[str], parts: list, config, schema: type[BaseModel],
                     until = next_reset() if kind == "day" else time.time() + (_retry_delay(text) or MINUTE_COOLDOWN)
                     _mark(key, kind, until, e.message or text)
                     log.warning("%s hết lượt (%s), chuyển model tiếp theo", key, "ngày" if kind == "day" else "phút")
+                    break
+                if e.code == 504:  # Google tự ngắt vì quá giờ (SDK gửi kèm thời gian chờ của mình)
+                    _mark_timeout(key, e.message or text)
                     break
                 if e.code and e.code >= 500:
                     if attempt == 0:
@@ -338,6 +375,12 @@ def _try_models(models: list[str], parts: list, config, schema: type[BaseModel],
                     break
                 # lỗi do dữ liệu gửi lên hoặc API key: model khác cũng sẽ lỗi như vậy
                 raise GeminiError(f"Gemini{' (key trả phí)' if paid else ''} lỗi {e.code}: {e.message}", e.code) from e
+            except Exception as e:
+                if not _is_timeout(e):
+                    raise
+                db.model_usage_add(day, key, ok=False)
+                _mark_timeout(key, "Không trả lời kịp thời gian chờ")
+                break
             db.model_usage_add(day, key, ok=True)
             usage = _usage(res, model)
             if paid:
