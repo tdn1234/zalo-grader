@@ -16,7 +16,7 @@ from zoneinfo import ZoneInfo
 
 from pydantic import BaseModel
 
-from . import db
+from . import db, progress
 
 log = logging.getLogger("gemini")
 
@@ -333,6 +333,7 @@ def generate_json(parts: list, schema: type[BaseModel], system: str, timeout: in
 
 def _mark_timeout(key: str, error: str) -> None:
     _mark(key, "timeout", time.time() + TIMEOUT_COOLDOWN, error)
+    progress.note(f"{key.removesuffix(PAID_TAG)} trả lời quá chậm, đã đổi model")
     log.warning("%s trả lời quá chậm, chuyển model tiếp theo", key)
 
 
@@ -348,6 +349,7 @@ def _try_models(models: list[str], parts: list, config, schema: type[BaseModel],
                 continue
         for attempt in range(2):  # lỗi 5xx: thử lại cùng model 1 lần (hết giờ chờ thì không)
             try:
+                progress.step("ai", model, paid)
                 res = _call_model(model, parts, config, paid=True) if paid else _call_model(model, parts, config)
             except errors.APIError as e:
                 db.model_usage_add(day, key, ok=False)
@@ -356,6 +358,7 @@ def _try_models(models: list[str], parts: list, config, schema: type[BaseModel],
                     kind = classify_429(text)
                     until = next_reset() if kind == "day" else time.time() + (_retry_delay(text) or MINUTE_COOLDOWN)
                     _mark(key, kind, until, e.message or text)
+                    progress.note(f"{model} hết lượt, đã đổi model")
                     log.warning("%s hết lượt (%s), chuyển model tiếp theo", key, "ngày" if kind == "day" else "phút")
                     break
                 if e.code == 504:  # Google tự ngắt vì quá giờ (SDK gửi kèm thời gian chờ của mình)
@@ -364,13 +367,17 @@ def _try_models(models: list[str], parts: list, config, schema: type[BaseModel],
                 if e.code and e.code >= 500:
                     if attempt == 0:
                         log.warning("%s lỗi %s, thử lại sau 3 giây", key, e.code)
+                        progress.note(f"{model} đang bận, thử lại sau 3 giây")
+                        progress.step("retry", model, paid)
                         time.sleep(3)
                         continue
+                    progress.note(f"{model} đang bận, đã đổi model")
                     _mark(key, "server", time.time() + SERVER_COOLDOWN, e.message or text)
                     log.warning("%s lỗi %s, chuyển model tiếp theo", key, e.code)
                     break
                 if _is_model_problem(e.code or 0, text):
                     _mark(key, "unavailable", 0, e.message or text)
+                    progress.note(f"{model} không dùng được, đã đổi model")
                     log.warning("%s không dùng được (%s), bỏ qua: %s", key, e.code, e.message)
                     break
                 # lỗi do dữ liệu gửi lên hoặc API key: model khác cũng sẽ lỗi như vậy

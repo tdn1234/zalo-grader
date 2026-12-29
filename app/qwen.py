@@ -19,7 +19,7 @@ import time
 
 from pydantic import BaseModel, ValidationError
 
-from . import db, prompts
+from . import db, progress, prompts
 from .gemini import MOCK, GeminiError, quota_day
 
 log = logging.getLogger("qwen")
@@ -191,6 +191,7 @@ def generate_json(kind: str, parts: list, schema: type[BaseModel], system: str) 
         while attempt < 1:  # lỗi mạng/5xx hoặc JSON sai: thử lại cùng model 1 lần (chờ 429 không tính vào số lần này)
             attempt += 1
             try:
+                progress.step("ai", model, paid=True)
                 text, u = _stream(model, messages)
             except openai.APIStatusError as e:
                 db.model_usage_add(day, model, ok=False)
@@ -210,6 +211,8 @@ def generate_json(kind: str, parts: list, schema: type[BaseModel], system: str) 
                     break
                 if code == 429 or "Throttling" in txt:
                     if rate_waits:  # nhiều bài gửi cùng lúc: chờ một chút (lệch nhau) rồi thử lại
+                        progress.note(f"{model} đang giới hạn tốc độ, chờ vài giây rồi gọi lại")
+                        progress.step("retry", model, paid=True)
                         time.sleep(rate_waits.pop(0) + random.random() * 2)
                         attempt -= 1
                         continue

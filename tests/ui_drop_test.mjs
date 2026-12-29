@@ -1088,6 +1088,27 @@ await sp.selectOption('#group', '');
 await sp.screenshot({ path: path.join(process.env.SHOT_DIR || tmp, 'stats.png'), fullPage: true });
 await sp.close();
 
+// ---- đang chấm: bước, model, đồng hồ, màu cam khi chờ lâu ----
+let prog = { n: 1, step: 'queue', model: '', paid: false, note: '', seconds: 3 }, jobId = '', letGo;
+const held = new Promise(ok => { letGo = ok; });
+await page.route('**/api/progress*', r => r.fulfill({ json: { [new URL(r.request().url()).searchParams.get('ids')]: prog } }));
+await page.route('**/api/grammar', async r => { jobId = r.request().headers()['x-job-id']; await held; await r.continue(); });
+await page.fill('#stuInp', 'Không tên');
+await drop(...await center('#drop'), [mk('Tien-do.png')]);
+await page.click('#startBtn');
+const pg = re => page.waitForFunction(s => new RegExp(s).test(document.querySelector('#cards .pg')?.textContent), re, { timeout: 6000 }).then(() => true, () => false);
+check('đang chấm: hiện chờ đến lượt', await pg('Chờ đến lượt.*\\d+ giây') && !!jobId, await page.textContent('#cards .pg'));
+prog = { n: 2, step: 'ai', model: 'gemini-x', paid: true, note: 'gemini-y trả lời quá chậm, đã đổi model', seconds: 12 };
+check('đang chấm: hiện model đang chờ, giây, ghi chú', await pg('đang chờ gemini-x \\(trả phí\\) trả lời… 1[2-9] giây.*⚠ gemini-y trả lời quá chậm'), await page.textContent('#cards .pg'));
+const slow = () => page.$eval('#cards .pg', el => el.classList.contains('slow'));
+const before60 = await slow();
+await page.evaluate(() => { tracked.forEach(j => { j.t0 -= 65000; }); });
+check('đang chấm: quá 60 giây chuyển màu cam, có tổng thời gian', !before60 && await pg('\\(tổng 1 phút \\d\\d giây\\)') && await slow(), await page.textContent('#cards .pg'));
+letGo();
+await page.waitForSelector('#cards .card .dur');
+check('chấm xong: ghi thời gian chấm, dừng đồng hồ', /chấm trong \d+ giây/.test(await page.textContent('#cards .card .dur')) && await page.evaluate(() => tracked.size) === 0, await page.textContent('#cards .card .dur'));
+await page.unroute('**/api/progress*'); await page.unroute('**/api/grammar');
+
 await page.evaluate(() => window.scrollTo(0, 0));
 await drop(...await center('#drop'), [mk('Z.png')]);
 const firstCardTop = await page.$eval('#cards .card', el => el.getBoundingClientRect().top);

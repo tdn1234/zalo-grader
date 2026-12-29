@@ -10,13 +10,13 @@ from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi import FastAPI, File, Form, Header, HTTPException, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import db, drive_sync, gemini, grammar, lesson, qwen, service, stats, watcher
+from . import db, drive_sync, gemini, grammar, lesson, progress, qwen, service, stats, watcher
 
 logging.basicConfig(level=logging.INFO)
 log = logging.getLogger("app")
@@ -93,6 +93,7 @@ def _response(row: dict, cached: bool) -> dict:
         "edits": json.loads(row["edits"]) if row["edits"] else None,
         "usage": json.loads(row["usage"]) if row["usage"] else {},
         "provider": row.get("provider") or "gemini",
+        "latency_ms": row.get("latency_ms"),   # không tính lúc chờ đến lượt; None = bài cũ
     }
     out["paid"] = service.is_paid(out["provider"], out["usage"])
     out["cost"] = stats.usage_cost(out["usage"])
@@ -276,6 +277,15 @@ def delete_class(class_name: str):
 
 
 # ---------- chấm bài ----------
+@app.get("/api/progress")
+async def get_progress(ids: str = ""):
+    """Các bài đang chấm (mã trong header X-Job-Id của lệnh chấm, cách nhau dấu phẩy) đang ở bước nào, bao nhiêu giây."""
+    out = progress.get([i for i in ids.split(",") if i][:50])
+    for p in out.values():
+        p["paid"] = p["paid"] or stats.GEMINI_PAID
+    return out
+
+
 NO_NAME = "khong ten"  # giáo viên chọn "Không tên" ở ô học sinh
 
 
@@ -286,12 +296,13 @@ def _student(s: str | None) -> str | None:
 
 
 async def _grade(kind: str, file: UploadFile, class_id: str, student: str, force: bool,
-                 rotate: int | None = None) -> dict:
+                 rotate: int | None = None, job: str = "") -> dict:
     data = await _read(file)
     cls = _bad_request(db.get_class_by_name, class_id) if class_id.strip() else None   # class_id = tên lớp
     filename = file.filename or ("video.mp4" if kind == "speaking" else "anh.jpg")
     try:
-        row, cached = await service.grade(kind, data, filename, cls, _student(student), force, rotate=rotate)
+        with progress.track(job):
+            row, cached = await service.grade(kind, data, filename, cls, _student(student), force, rotate=rotate)
     except ValueError as e:
         raise HTTPException(400, str(e))
     return _response(row, cached)
@@ -321,8 +332,8 @@ async def preview_image(file: UploadFile = File(...)):
 
 @app.post("/api/speaking")
 async def grade_speaking(file: UploadFile = File(...), class_id: str = Form(""), student: str = Form(""),
-                         force: bool = Form(False)):
-    return await _grade("speaking", file, class_id, student, force)
+                         force: bool = Form(False), x_job_id: str = Header("")):
+    return await _grade("speaking", file, class_id, student, force, job=x_job_id)
 
 
 def _save_temp(file: UploadFile) -> Path:
@@ -333,7 +344,7 @@ def _save_temp(file: UploadFile) -> Path:
 
 @app.post("/api/lesson")
 async def grade_lesson(file: UploadFile = File(...), class_id: str = Form(""), student: str = Form(""),
-                       force: bool = Form(False)):
+                       force: bool = Form(False), x_job_id: str = Header("")):
     """Buổi học dài của lớp online: có giọng giáo viên và học sinh, chỉ đánh giá học sinh."""
     if not file.size:
         raise HTTPException(400, "File rỗng.")
@@ -342,7 +353,8 @@ async def grade_lesson(file: UploadFile = File(...), class_id: str = Form(""), s
     cls = _bad_request(db.get_class_by_name, class_id) if class_id.strip() else None
     path = await run_in_threadpool(_save_temp, file)
     try:
-        row, cached = await service.grade("lesson", path, file.filename or "video.mp4", cls, _student(student), force)
+        with progress.track(x_job_id):
+            row, cached = await service.grade("lesson", path, file.filename or "video.mp4", cls, _student(student), force)
     except ValueError as e:
         raise HTTPException(400, str(e))
     finally:
@@ -352,11 +364,11 @@ async def grade_lesson(file: UploadFile = File(...), class_id: str = Form(""), s
 
 @app.post("/api/grammar")
 async def grade_grammar(file: UploadFile = File(...), class_id: str = Form(""), student: str = Form(""),
-                        force: bool = Form(False), rotate: int | None = Form(None)):
+                        force: bool = Form(False), rotate: int | None = Form(None), x_job_id: str = Header("")):
     """rotate: xoay ảnh theo chiều kim đồng hồ bao nhiêu độ (giáo viên chọn); không gửi = app tự nhận ra."""
     if rotate not in (None, 0, 90, 180, 270):
         raise HTTPException(400, "Chỉ xoay được 0, 90, 180 hoặc 270 độ.")
-    return await _grade("grammar", file, class_id, student, force, rotate)
+    return await _grade("grammar", file, class_id, student, force, rotate, x_job_id)
 
 
 # ---------- lịch sử ----------
@@ -398,7 +410,7 @@ class AnswerKeyIn(BaseModel):
 
 
 @app.post("/api/results/{result_id}/answer-key")
-async def answer_key(result_id: int, body: AnswerKeyIn):
+async def answer_key(result_id: int, body: AnswerKeyIn, x_job_id: str = Header("")):
     """Gọi AI đọc đáp án đầy đủ từ ảnh đã chấm. Chỉ trả về để xem trước, chưa lưu."""
     row = db.get_result(result_id)
     if not row:
@@ -408,7 +420,8 @@ async def answer_key(result_id: int, body: AnswerKeyIn):
     cls = _bad_request(db.get_class_by_name, body.class_name)
     if not cls:
         raise HTTPException(404, "Chọn lớp trước khi lưu đáp án.")
-    return await service.read_answer_key(row, body.corrections, cls["name"])
+    with progress.track(x_job_id):
+        return await service.read_answer_key(row, body.corrections, cls["name"])
 
 
 @app.get("/api/cache")

@@ -10,6 +10,7 @@ import time
 from pathlib import Path
 
 os.environ["MOCK_GEMINI"] = "1"
+os.environ["DRIVE_REMOTE"] = "off"   # có test tắt MOCK khi vòng nền đang chạy: không bao giờ đụng Drive thật
 os.environ["DATA_DIR"] = tempfile.mkdtemp(prefix="grader-test-")  # DB riêng cho test
 os.environ["INBOX_DIR"] = tempfile.mkdtemp(prefix="grader-inbox-")
 os.environ["CLASSES_FILE"] = str(Path(tempfile.mkdtemp(prefix="grader-classes-")) / "classes.json")  # không đụng lop-hoc/ thật
@@ -758,6 +759,70 @@ def test_gemini_timeout():
         g._clients.clear(); g._state.clear()
         for k, v in env.items():
             os.environ.pop(k, None) if v is None else os.environ.__setitem__(k, v)
+
+
+def test_progress():
+    """Đang chấm: /api/progress báo đúng bước (chờ lượt, chờ model nào, ghi chú đổi model); xong thì xoá."""
+    import threading
+
+    from google.genai import errors
+
+    from app import gemini as g, grammar, progress, service
+
+    release, calls = threading.Event(), []
+
+    def fake(model, parts, config, paid=False):
+        calls.append(model)
+        if model == g.MODELS[0]:
+            raise errors.ServerError(504, {"error": {"code": 504, "status": "DEADLINE_EXCEEDED", "message": "Deadline expired"}})
+        assert release.wait(20)
+        return _FakeRes(grammar.GrammarResult(task_summary="", corrections=[], message=""))
+
+    got = {}
+
+    def send(job, color):
+        got[job] = one.post("/api/grammar", files={"file": ("a.png", _img(color), "image/png")}, headers={"X-Job-Id": job})
+
+    def wait_for(ok):
+        end = time.monotonic() + 15
+        while time.monotonic() < end:
+            p = client.get("/api/progress?ids=j1,j2,khong-co").json()
+            if ok(p):
+                return p
+            time.sleep(0.02)
+        raise AssertionError(p)
+
+    real = g.MOCK, g._call_model, g.allow_paid, dict(service.LIMITS)
+    threads = [threading.Thread(target=send, args=a, daemon=True) for a in (("j1", (11, 22, 33)), ("j2", (44, 55, 66)))]
+    # `with`: các request chung một event loop như server thật (không thì mỗi request một loop, bài xếp hàng không được đánh thức)
+    one = TestClient(app)
+    one.__enter__()
+    try:
+        g._state.clear()
+        g.MOCK, g._call_model, g.allow_paid = False, fake, False
+        service.LIMITS["free"] = 1
+        threads[0].start()
+        p = wait_for(lambda p: p.get("j1", {}).get("model") == g.MODELS[1])["j1"]
+        assert p["step"] == "ai" and p["paid"] is False and p["seconds"] >= 0
+        assert p["note"] == f"{g.MODELS[0]} trả lời quá chậm, đã đổi model"
+        threads[1].start()
+        p = wait_for(lambda p: p.get("j2", {}).get("step") == "queue")
+        assert set(p) == {"j1", "j2"} and p["j2"]["note"] == ""   # ghi chú của bài nào chỉ hiện ở bài đó
+        release.set()
+        for t in threads:
+            t.join(20)
+        assert [got[j].status_code for j in ("j1", "j2")] == [200, 200]
+        assert isinstance(got["j1"].json()["latency_ms"], int)
+        assert client.get("/api/progress?ids=j1,j2").json() == {} and not progress._jobs
+        assert calls.count(g.MODELS[0]) == 1
+        for r in got.values():   # test sau đọc bài mới nhất trong lịch sử
+            client.delete(f"/api/results/{r.json()['id']}")
+    finally:
+        release.set()
+        one.__exit__(None, None, None)
+        g.MOCK, g._call_model, g.allow_paid = real[:3]
+        service.LIMITS.update(real[3])
+        g._state.clear()
 
 
 def test_day_quota_survives_restart():

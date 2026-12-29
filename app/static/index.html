@@ -206,6 +206,9 @@
   .toolbar button { white-space:nowrap; flex:none; }
   .copy-all-bottom { display:flex; justify-content:center; gap:10px; margin:18px 0; }
   .spinner { color:var(--muted); }
+  .pg-time { color:#101828; font-variant-numeric:tabular-nums; }
+  .pg.slow, .pg.slow .pg-time { color:#dc6803; }
+  .pg-note { font-size:13px; }
   .error { color:var(--red); }
   .msg { width:100%; min-height:120px; resize:vertical; }
   .row { display:flex; gap:8px; align-items:center; margin-top:8px; flex-wrap:wrap; }
@@ -393,6 +396,8 @@ const fmt = n => Number(n || 0).toLocaleString('vi-VN');
 const fmtVnd = v => v > 0 && v < 1 ? '<1 đ' : fmt(Math.round(v)) + ' đ';
 const fmtUsd = v => (v === 0 ? '0' : v < 0.01 ? v.toFixed(5) : v < 1 ? v.toFixed(4) : v.toFixed(2)) + ' USD';
 const fmtDate = iso => iso ? new Date(iso).toLocaleString('vi-VN', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '';
+// 42 giây / 1 phút 05 giây
+const fmtDur = s => { s = Math.max(1, Math.round(s)); return s < 60 ? `${s} giây` : `${Math.floor(s / 60)} phút ${String(s % 60).padStart(2, '0')} giây`; };
 function esc(s) { return String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
 function debounce(fn, ms) { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; }
 function updateTokens() {
@@ -1262,12 +1267,65 @@ window.addEventListener('beforeunload', e => {
   if (sync) setTimeout(() => toast('⚠ Còn đáp án hoặc thống kê chưa đồng bộ lên Google Drive. Bấm ô "Chưa đồng bộ" cạnh nút "Sửa đáp án" rồi hãy đóng trang.', 9000), 100);
 });
 
+// ---------- bước đang chấm + đồng hồ ----------
+// Mỗi lần gọi AI có một mã (header X-Job-Id). Mọi bài hỏi chung một lệnh mỗi 2 giây vì Chrome chỉ mở 6 kết nối/máy chủ
+// (5 bài đang gửi đã chiếm 5); số giây do trình duyệt tự đếm nên không giật khi mạng chậm.
+const SLOW_AFTER = { lesson: 180 }, SLOW_DEFAULT = 60;   // chờ quá số giây này thì chữ chuyển màu cam
+const tracked = new Map();   // mã -> { el, kind, t0, p: bước server báo, stepAt }
+let trackTick = 0, trackBusy = false;
+
+function trackJob(el, kind, t0 = Date.now()) {
+  const id = Date.now().toString(36) + Math.random().toString(36).slice(2);
+  el.classList.add('pg');
+  el.innerHTML = '<span class="pg-text"></span> <b class="pg-time"></b><div class="pg-note"></div>';
+  tracked.set(id, { el, kind, t0, p: null, stepAt: Date.now() });
+  drawTracked(tracked.get(id));
+  setTimeout(pollTracked, 300);
+  return id;
+}
+
+function drawTracked(j) {
+  const p = j.p, now = Date.now(), all = (now - j.t0) / 1000, step = (now - j.stepAt) / 1000;
+  const model = `<b>${esc(p?.model)}</b>`;
+  $('.pg-text', j.el).innerHTML = !p ? 'Đang gửi bài…'
+    : p.step === 'queue' ? 'Chờ đến lượt, đang chấm bài khác…'
+    : p.step === 'ai' ? `Đã gửi, đang chờ ${model} (${p.paid ? 'trả phí' : 'miễn phí'}) trả lời…`
+    : p.step === 'retry' ? `Sắp gọi lại ${model}…`
+    : 'Đang chuẩn bị file…';
+  $('.pg-time', j.el).textContent = fmtDur(p ? step : all) + (p && all - step >= 2 ? ` (tổng ${fmtDur(all)})` : '');
+  $('.pg-note', j.el).textContent = p?.note ? '⚠ ' + p.note : '';
+  j.el.classList.toggle('slow', all >= (SLOW_AFTER[j.kind] || SLOW_DEFAULT));
+}
+
+async function pollTracked() {
+  if (trackBusy || !tracked.size) return;
+  trackBusy = true;
+  try {
+    const got = await api('/api/progress?ids=' + [...tracked.keys()].join(','));
+    for (const [id, p] of Object.entries(got)) {
+      const j = tracked.get(id);
+      if (!j) continue;
+      if (j.p?.n !== p.n) j.stepAt = Date.now() - p.seconds * 1000;
+      j.p = p;
+      drawTracked(j);
+    }
+  } catch {}   // mất mạng: lệnh chấm tự báo lỗi, đồng hồ vẫn chạy
+  finally { trackBusy = false; }
+}
+setInterval(() => {
+  if (!tracked.size) return;
+  tracked.forEach(drawTracked);
+  if (++trackTick % 2 === 0) pollTracked();
+}, 1000);
+
 async function grade(job) {
   const { card, force } = job;
+  job.t0 ||= Date.now();   // tự thử lại thì tính tiếp từ lần đầu
   setState(card, 'grading');
   await saveAnswers();   // server chấm theo đáp án đã lưu -> lưu xong rồi mới gửi bài
   const body = $('.body', card);
-  body.innerHTML = `<div class="spinner">${card._kind === 'lesson' ? 'Đang nghe cả buổi học, có thể mất vài phút…' : 'Đang chấm…'}</div>`;
+  body.innerHTML = '<div class="spinner"></div>' + (card._kind === 'lesson' ? '<p class="muted">AI nghe cả buổi học, có thể mất vài phút.</p>' : '');
+  const jobId = trackJob($('.spinner', body), card._kind, job.t0);
   $('.meta', card).innerHTML = '';
   $('.retry', card).disabled = true;
   const fd = new FormData();
@@ -1277,7 +1335,8 @@ async function grade(job) {
   fd.append('force', force ? '1' : '0');
   if (card._rotate != null) fd.append('rotate', card._rotate);   // giáo viên đã chọn chiều ảnh
   try {
-    const data = await api(`/api/${card._kind}`, { method: 'POST', body: fd });
+    const data = await api(`/api/${card._kind}`, { method: 'POST', body: fd, headers: { 'X-Job-Id': jobId } });
+    card._waited = (Date.now() - job.t0) / 1000;
     card._errCount = data.corrections?.length || 0;
     showResult(card, data);
     setState(card, 'done');
@@ -1292,6 +1351,7 @@ async function grade(job) {
     }
     loadModels();
   } finally {
+    tracked.delete(jobId);
     $('.retry', card).disabled = false;
   }
 }
@@ -1419,13 +1479,20 @@ function costTag(d) {
   return ` · <span class="cost" title="${title}">${d.paid ? `<b>${v}</b>` : `<b>0 đ</b> (nếu trả phí: ${v})`}</span>`;
 }
 
+// Thời gian AI chấm; phải chờ lượt hoặc thử lại lâu hơn hẳn thì ghi thêm tổng thời gian chờ
+function durTag(card, d) {
+  if (d.latency_ms == null) return '';
+  const s = d.latency_ms / 1000, all = !d.cached && card._waited;
+  return ` · <span class="dur">chấm trong <b>${fmtDur(s)}</b>${all - s >= 5 ? ` (chờ tổng ${fmtDur(all)})` : ''}</span>`;
+}
+
 function showResult(card, d) {
   card._resultId = d.id;
   if (!$('.student', card).value.trim()) $('.student', card).value = d.student || NO_NAME;
   const pv = d.provider || d.usage?.provider || 'gemini';
   // giờ chấm + AI, model, miễn phí / trả phí (với bài lấy từ bộ nhớ: của lần chấm gốc)
   const when = fmtDate(d.created_at) + (d.usage?.model
-    ? ` bằng <span class="tag p-${pv}">${pv === 'alibaba' ? 'Alibaba' : 'Gemini'}</span> <b>${esc(d.usage.model)}</b> ${feeTag(d.paid, true)}${costTag(d)}` : '');
+    ? ` bằng <span class="tag p-${pv}">${pv === 'alibaba' ? 'Alibaba' : 'Gemini'}</span> <b>${esc(d.usage.model)}</b> ${feeTag(d.paid, true)}${costTag(d)}` : '') + durTag(card, d);
   const ans = d.answer ? `theo đáp án lớp <b>${esc(d.class_name)}</b>` : (d.class_name ? `lớp ${esc(d.class_name)}, chưa có đáp án → AI tự chấm` : 'không dùng đáp án');
   const fb = d.usage?.fallback;
   const note = card._note ? `<br><span class="warn">⚠ ${esc(card._note)}</span>` : '';
@@ -2012,7 +2079,7 @@ $$('.copy-picked').forEach(b => { b.onclick = () => copyAllImages(false, pickedC
 // Kết quả chấm chỉ có câu sai, nên bấm nút mới gọi AI đọc lại ảnh để lập đáp án đầy đủ; giáo viên xem, sửa rồi mới lưu.
 function saveAnswerBlock(card, d, state) {
   const wrap = document.createElement('div');
-  wrap.innerHTML = `<div class="row"><button class="save-ans"></button><span class="muted save-ans-info"></span></div>
+  wrap.innerHTML = `<div class="row"><button class="save-ans"></button><span class="muted save-ans-info"></span></div><div class="muted ans-pg"></div>
     <div class="ans-box" hidden>
       <b class="ttl"></b> <span class="muted">Kiểm tra kỹ trước khi lưu: đáp án sai sẽ làm cả lớp bị chấm sai.</span>
       <div class="error skipped"></div><div class="error dup"></div>
@@ -2054,10 +2121,11 @@ function saveAnswerBlock(card, d, state) {
     const corrections = state.map(s => ({ on: s.on, correct: s.correct })), now = JSON.stringify(corrections);
     if (sig === now) { box.hidden = !box.hidden; update(); return; }
     busy = true; ansReading++; update(); updateTitle();
+    const jobId = trackJob($('.ans-pg', wrap), 'answer');
     try {
       let r;
       for (let n = 0; !r; n++) {
-        try { r = await api(`/api/results/${d.id}/answer-key`, sendJson('POST', { class_name: c.name, corrections })); }
+        try { r = await api(`/api/results/${d.id}/answer-key`, { ...sendJson('POST', { class_name: c.name, corrections }), headers: { 'Content-Type': 'application/json', 'X-Job-Id': jobId } }); }
         catch (e) {
           if (!e.retryable || n >= RETRY_DELAYS.length) throw e;
           wait = `Lỗi, tự thử lại lần ${n + 1}/${RETRY_DELAYS.length}…`; update();
@@ -2071,7 +2139,7 @@ function saveAnswerBlock(card, d, state) {
       $('.skipped', wrap).textContent = r.skipped.length ? '⚠ Chưa có đáp án cho: ' + r.skipped.join('; ') + '. Bạn có thể tự thêm vào bên dưới.' : '';
       usageLine(r.usage, true);   // cộng vào tổng token của phiên
     } catch (e) { toast(e.message, 4000); }
-    finally { busy = false; wait = ''; ansReading--; update(); updateTitle(); loadModels(); }
+    finally { tracked.delete(jobId); $('.ans-pg', wrap).innerHTML = ''; busy = false; wait = ''; ansReading--; update(); updateTitle(); loadModels(); }
   };
   $('.ans-cancel', wrap).onclick = () => { box.hidden = true; };
   $('.ans-save', wrap).onclick = async e => {

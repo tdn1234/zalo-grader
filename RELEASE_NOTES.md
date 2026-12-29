@@ -3,6 +3,14 @@
 Cách đánh số: `MAJOR.MINOR.PATCH`. Thêm tính năng thì tăng số giữa (1.1.0), chỉ sửa lỗi thì tăng số cuối (1.0.1).
 Mỗi lần lên bản: sửa file `VERSION` và thêm mục mới **lên đầu** file này. App hiện số version ở đầu trang, bấm vào để xem file này.
 
+## 1.21.0 (29/12/2026)
+
+- **Biết bài đang chờ gì, bao lâu**: card đang chấm ghi rõ từng bước (chờ đến lượt, đang chuẩn bị file, đã gửi và đang chờ model nào trả lời) kèm đồng hồ, ví dụ "đang chờ gemini-3.7-flash (miễn phí) trả lời… 12 giây (tổng 1 phút 42 giây)".
+- Model quá chậm, hết lượt hoặc đang bận thì card ghi lý do và model vừa bị đổi.
+- Chờ quá **60 giây** (buổi học dài: 3 phút) thì chữ chuyển **màu cam**.
+- Chấm xong, card ghi **"chấm trong 42 giây"**. Phải chờ lượt hoặc thử lại lâu thì ghi thêm tổng thời gian chờ.
+- Áp dụng cho ảnh, video, buổi học online kéo thả và lúc AI đọc đáp án. Thư mục theo dõi chưa có.
+
 ## 1.20.2 (28/12/2026)
 
 - **Sửa lỗi bài chấm treo nhiều phút**: trước đây Gemini không trả lời thì app chờ mãi và các bài sau phải xếp hàng. Giờ mỗi lần gọi chờ tối đa **90 giây** (buổi học dài 5 phút), quá giờ thì tự chuyển sang model tiếp theo và tạm bỏ qua model bị treo 2 phút.

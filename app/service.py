@@ -21,7 +21,7 @@ from zoneinfo import ZoneInfo
 
 from fastapi.concurrency import run_in_threadpool
 
-from . import db, gemini, grammar, lesson, qwen, speaking, stats
+from . import db, gemini, grammar, lesson, progress, qwen, speaking, stats
 
 log = logging.getLogger("service")
 VN_TZ = ZoneInfo("Asia/Ho_Chi_Minh")
@@ -136,7 +136,9 @@ def set_provider(c: str) -> str:
 async def _call(provider: str, kind: str, data: bytes | Path, filename: str, answer: str, rotate: int | None = None):
     """Chờ đến lượt rồi gọi AI. Trả về (ảnh hoặc None, kết quả, usage, thời gian chấm ms)."""
     image = None
+    progress.step("queue")
     async with _slot(lambda: _lane(provider)):
+        progress.step("prepare")
         started = time.monotonic()
         if kind == "speaking":
             result, usage = await run_in_threadpool(speaking.grade, data, filename, answer, provider)
@@ -184,6 +186,7 @@ async def grade(kind: str, data: bytes | Path, filename: str, cls: dict | None, 
             raise
         # Alibaba lỗi -> chấm bằng Gemini và báo cho giáo viên. Lưu dưới provider gemini để lần sau vẫn thử lại Alibaba.
         log.warning("Alibaba lỗi, chuyển sang Gemini: %s", e)
+        progress.note("Alibaba lỗi, chuyển sang Gemini")
         provider, fallback = "gemini", {"from": qwen.PROVIDER, "reason": str(e)}
         if row := cached(provider):
             return {**row, "usage": json.dumps({**json.loads(row["usage"] or "{}"), "fallback": fallback})}, True
@@ -209,7 +212,9 @@ async def read_answer_key(row: dict, edits: list[dict], class_name: str) -> dict
     for c, ed in zip(corrections, edits):
         c["on"] = bool(ed.get("on", True))
         c["correct"] = str(ed.get("correct") or c["correct"])
+    progress.step("queue")
     async with _slot(lambda: _lane("gemini")):
+        progress.step("prepare")
         started = time.monotonic()
         key, usage = await run_in_threadpool(grammar.read_answer_key, row["image"], corrections, row["answer"])
         latency_ms = int((time.monotonic() - started) * 1000)
