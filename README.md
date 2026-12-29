@@ -39,7 +39,7 @@ Nếu muốn thử giao diện mà chưa có key, đặt `MOCK_GEMINI=1` trong f
    - Nếu có tên học sinh và còn lỗi cần sửa, tên được ghi trong khung đỏ ở chỗ trống trên ảnh (không đè lên chữ; ảnh kín chữ thì thêm dải trắng phía trên). Bỏ tick **Ghi tên lên ảnh** nếu không muốn.
    - Bấm **Copy ảnh đã sửa** rồi dán vào Zalo bằng Ctrl+V, hoặc bấm **Tải ảnh**.
    - Ảnh chụp ngang hoặc ngược: app tự xoay thẳng trước khi chấm. Muốn chắc chắn thì bấm **↻ Xoay ảnh** dưới ảnh đang chờ chấm cho tới khi thẳng. Nếu chấm xong mới thấy ảnh chưa thẳng, bấm **↻ Xoay ảnh**, xoay tới khi thẳng rồi bấm **Chấm lại với chiều này**.
-   - Bấm **🔍 Xem ảnh gốc** để mở ảnh chưa vẽ khung đỏ trong tab mới, tiện so sánh.
+   - Bấm **🔍 Xem ảnh gốc** để mở ảnh chưa vẽ khung đỏ trong tab mới, tiện so sánh. Bài không có lỗi thì nút tên là **🔍 Xem ảnh lớn**.
    - **📋 Copy tất cả ảnh có lỗi** (đầu và cuối trang): copy mọi ảnh kéo thả còn lỗi, Ctrl+V một lần vào Zalo Web ra các ảnh rời. Cần cài thêm một lần, xem mục "Copy tất cả ảnh".
    - Bài phát âm: tick ô **Chọn** trên các card rồi bấm **☑ Copy nhận xét đã chọn** để copy chữ của nhiều nhận xét một lần. Ảnh và nhận xét phải copy, dán riêng (Chrome bỏ phần chữ khi clipboard có ảnh).
 5. **Đáp án:** chọn lớp ở ô "Lớp", bấm **✎ Sửa đáp án**, dán đáp án video và/hoặc ngữ pháp mới nhất (tự lưu). Đáp án ngữ pháp có thể chỉ ghi một phần, ví dụ `1. goes  2. an`.

@@ -406,7 +406,13 @@ const clean = await page.$eval('#cards .card', c => ({ msg: !!c.querySelector('.
   canvas: c.querySelector('canvas').width, text: c.querySelector('.no-err').textContent }));
 check('ảnh không có lỗi: chỉ hiện ảnh + "Không có lỗi", vẫn có Copy/Tải ảnh, không có nhận xét',
   !clean.msg && clean.corr === 0 && clean.copy && clean.name && clean.canvas > 0 && /Không có lỗi/.test(clean.text), JSON.stringify(clean));
-check('ảnh không có lỗi: không có nút "Xem ảnh gốc"', !(await page.$('#cards .card .orig-img')));
+{
+  const [tab] = await Promise.all([ctx.waitForEvent('page', { timeout: 5000 }), page.click('#cards .card .orig-img')]);
+  await tab.waitForLoadState();
+  const w = await tab.evaluate(() => document.querySelector('img')?.naturalWidth || 0);
+  check('ảnh không có lỗi: nút "Xem ảnh lớn" mở ảnh trong tab mới', /Xem ảnh lớn/.test(await page.textContent('#cards .card .orig-img')) && w > 0, 'rộng ' + w);
+  await tab.close();
+}
 
 // ---- đáp án dài: xuống dòng, nhỏ chữ, không cắt chữ ----
 {

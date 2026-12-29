@@ -3,6 +3,10 @@
 Cách đánh số: `MAJOR.MINOR.PATCH`. Thêm tính năng thì tăng số giữa (1.1.0), chỉ sửa lỗi thì tăng số cuối (1.0.1).
 Mỗi lần lên bản: sửa file `VERSION` và thêm mục mới **lên đầu** file này. App hiện số version ở đầu trang, bấm vào để xem file này.
 
+## 1.22.1 (29/12/2026)
+
+- Ảnh ngữ pháp **không có lỗi** cũng có nút **🔍 Xem ảnh lớn**: mở ảnh trong tab mới để tự kiểm tra lại bài.
+
 ## 1.22.0 (29/12/2026)
 
 - **Trang "Log AI"** (cạnh nút Thống kê): xem trạng thái từng request gửi cho AI: đang chờ, thành công, quá giờ, hết lượt, server bận, lỗi… kèm giờ gửi, model, học sinh, lớp, file, thời gian, token và chi phí.
