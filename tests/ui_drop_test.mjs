@@ -1109,6 +1109,40 @@ await page.waitForSelector('#cards .card .dur');
 check('chấm xong: ghi thời gian chấm, dừng đồng hồ', /chấm trong \d+ giây/.test(await page.textContent('#cards .card .dur')) && await page.evaluate(() => tracked.size) === 0, await page.textContent('#cards .card .dur'));
 await page.unroute('**/api/progress*'); await page.unroute('**/api/grammar');
 
+// ---- trang Log AI: cuộn tải thêm, request đang chờ, log mới chèn trên cùng, lọc, xem lỗi ----
+const lp = await ctx.newPage();
+lp.on('pageerror', e => errors.push('log-ai: ' + e.message));
+const mkLog = (id, x = {}) => ({ id, started_at: '2026-12-29T10:00:00Z', provider: 'gemini', model: 'm1', paid: false, source: '', kind: 'grammar', class_name: 'k5',
+  student: 'Bin', filename: id + '.jpg', status: 'ok', error: '', ms: 4200, input_tokens: 10, output_tokens: 5, thinking_tokens: 5, vnd: 3, ...x });
+let logTop = 120, logRun = [mkLog(121, { status: 'running', ms: 65000, input_tokens: null })];
+await lp.route('**/api/logs?*', r => {
+  const s = new URL(r.request().url()).searchParams, before = +s.get('before'), all = [];
+  for (let i = logTop; i > 0; i--) all.push(mkLog(i, i % 10 ? {} : { status: 'timeout', error: 'loi <b>' + i, input_tokens: null }));
+  const hit = all.filter(x => (!before || x.id < before) && (s.get('status') !== 'fail' || x.status !== 'ok')), rows = hit.slice(0, 50);
+  r.fulfill({ json: { rows, running: before ? [] : logRun, next: hit.length > 50 ? rows.at(-1).id : null, models: ['m1'], days: 30 } });
+});
+await lp.goto(BASE + '/log-ai.html');
+const nLog = () => lp.$$eval('#rows tr', t => t.length);
+await lp.waitForFunction(() => document.querySelectorAll('#rows tr').length >= 50);
+check('log AI: trang đầu 50 dòng, request đang chờ ở trên cùng', await nLog() === 50 && /Đang chờ trả lời.*1 phút 0\d giây/s.test(await lp.textContent('#running')), await nLog() + '');
+logRun = []; logTop = 122;
+await lp.waitForFunction(() => document.querySelectorAll('#rows tr').length === 52, null, { timeout: 6000 }).catch(() => {});
+check('log AI: xong thì chuyển xuống danh sách, đúng thứ tự', await nLog() === 52 && !(await lp.$('#running tr')) && await lp.$eval('#rows tr', t => t.dataset.id) === '122');
+for (let i = 0; i < 6 && !/hết log/.test(await lp.textContent('#more')); i++) { await lp.evaluate(() => window.scrollTo(0, document.body.scrollHeight)); await lp.waitForTimeout(400); }
+const logIds = await lp.$$eval('#rows tr', t => t.map(x => +x.dataset.id));
+check('log AI: cuộn xuống tự tải hết, không trùng, không sót', logIds.length === 122 && logIds.every((v, i) => v === 122 - i), logIds.length + '');
+await lp.selectOption('#status', 'fail');
+await lp.waitForFunction(() => document.querySelectorAll('#rows tr').length === 12);
+await lp.click('#rows summary');
+check('log AI: lọc lỗi, bấm xem nội dung lỗi', await lp.$eval('#rows details[open] pre', p => p.textContent) === 'loi <b>120');
+await lp.waitForTimeout(2500);
+check('log AI: tự cập nhật không đóng lỗi đang xem', !!(await lp.$('#rows details[open]')));
+await lp.unroute('**/api/logs?*');
+await lp.selectOption('#status', '');
+await lp.waitForSelector('#rows tr');
+check('log AI: dữ liệu thật của server', /mock/.test(await lp.textContent('#rows tr')), (await lp.textContent('#rows tr')).replace(/\s+/g, ' '));
+await lp.close();
+
 await page.evaluate(() => window.scrollTo(0, 0));
 await drop(...await center('#drop'), [mk('Z.png')]);
 const firstCardTop = await page.$eval('#cards .card', el => el.getBoundingClientRect().top);

@@ -21,7 +21,7 @@ from zoneinfo import ZoneInfo
 
 from fastapi.concurrency import run_in_threadpool
 
-from . import db, gemini, grammar, lesson, progress, qwen, speaking, stats
+from . import ai_log, db, gemini, grammar, lesson, progress, qwen, speaking, stats
 
 log = logging.getLogger("service")
 VN_TZ = ZoneInfo("Asia/Ho_Chi_Minh")
@@ -165,6 +165,7 @@ async def grade(kind: str, data: bytes | Path, filename: str, cls: dict | None, 
     provider = provider or get_provider(kind)
     answer = cls[db.ANSWER_FIELD[kind]].strip() if cls else ""
     class_name = cls["name"] if cls else ""
+    ai_log.context(kind=kind, class_name=class_name, student=student or "", filename=filename)
     file_hash = await run_in_threadpool(db.sha256, data)
 
     def cached(p: str) -> dict | None:  # cache riêng theo AI: đổi AI thì chấm mới để so sánh được
@@ -212,6 +213,7 @@ async def read_answer_key(row: dict, edits: list[dict], class_name: str) -> dict
     for c, ed in zip(corrections, edits):
         c["on"] = bool(ed.get("on", True))
         c["correct"] = str(ed.get("correct") or c["correct"])
+    ai_log.context(kind="answer", class_name=class_name, student=row["student"], filename=row["filename"])
     progress.step("queue")
     async with _slot(lambda: _lane("gemini")):
         progress.step("prepare")

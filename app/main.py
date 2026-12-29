@@ -41,6 +41,7 @@ async def _purge_loop():
 @asynccontextmanager
 async def lifespan(_app):
     db.inbox_reset_grading()  # bài đang chấm dở lúc app bị tắt -> quay lại hàng chờ
+    db.ai_calls_interrupted()
     gemini.load_state()       # nhớ lại model đã hết lượt hôm nay
     tasks = [asyncio.create_task(_purge_loop()), asyncio.create_task(drive_sync.run_loop())]
     yield
@@ -155,6 +156,24 @@ def models(provider: str = ""):
     s["reset_at"] = _iso(s.get("reset_at"))
     s["provider"] = provider
     return s
+
+
+@app.get("/api/logs")
+def ai_logs(status: str = "", model: str = "", q: str = "", before: int = 0, limit: int = 50):
+    """Log từng lần gọi AI, mới nhất trước. running: request đang chờ AI (chỉ ở trang đầu); next: truyền vào before để tải tiếp, None = hết."""
+    limit = min(max(limit, 1), 200)
+    rows = db.ai_calls(status, model, q, before, limit + 1) if status != "running" else []
+    more, rows = len(rows) > limit, rows[:limit]
+    running = db.ai_calls("running", model, q, limit=200) if not before and status in ("", "running") else []
+    prices, rate = {p["model"]: p for p in db.list_prices()}, stats.usd_vnd()
+    for r in rows + running:
+        r["paid"] = service.is_paid(r["provider"], r)
+        usd = stats.cost_usd(r, prices.get(r["model"])) if r["input_tokens"] is not None else None
+        r["vnd"] = usd * rate if usd is not None else None   # giá nếu trả phí; miễn phí thì trang tự ghi 0 đ
+    for r in running:
+        r["ms"] = max(0, int((time.time() - datetime.fromisoformat(r["started_at"]).timestamp()) * 1000))
+    return {"rows": rows, "running": running, "next": rows[-1]["id"] if more else None,
+            "models": db.ai_call_models(), "days": db.AI_LOG_DAYS}
 
 
 # ---------- đồng bộ Google Drive ----------

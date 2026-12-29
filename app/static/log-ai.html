@@ -1,0 +1,194 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Log AI · Chấm bài tiếng Anh</title>
+<style>
+  :root { --bg:#f6f7f9; --line:#e4e7ec; --text:#1d2939; --muted:#667085; }
+  * { box-sizing:border-box; }
+  body { margin:0; font:15px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; background:var(--bg); color:var(--text); }
+  header { background:#fff; border-bottom:1px solid var(--line); padding:14px 20px; display:flex; align-items:center; gap:14px; }
+  header h1 { font-size:18px; margin:0; }
+  header a { color:#2e6bd6; text-decoration:none; font-size:14px; }
+  main { max-width:1200px; margin:0 auto; padding:20px; }
+  .filters { display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-bottom:14px; font-size:14px; }
+  select, input, button { font:inherit; font-size:14px; border:1px solid var(--line); border-radius:8px; padding:6px 10px; background:#fff; }
+  button { cursor:pointer; }
+  #q { width:270px; }
+  .muted { color:var(--muted); font-size:13px; }
+  .panel { background:#fff; border:1px solid var(--line); border-radius:12px; padding:6px 12px; overflow-x:auto; }
+  table { width:100%; border-collapse:collapse; font-size:14px; }
+  th, td { text-align:left; padding:8px; border-bottom:1px solid var(--line); vertical-align:top; font-variant-numeric:tabular-nums; }
+  th { color:var(--muted); font-size:12px; }
+  td.n, th.n { text-align:right; white-space:nowrap; }
+  td.t, td.m { white-space:nowrap; }
+  #running tr td { background:#fffaeb; }
+  .file { color:var(--muted); font-size:12px; overflow-wrap:anywhere; }
+  .st { font-weight:600; white-space:nowrap; }
+  .st::before { content:'●'; margin-right:6px; }
+  .st.run { color:#b54708; } .st.ok { color:#12805c; } .st.slow { color:#dc6803; } .st.bad { color:#d71920; } .st.off { color:#667085; }
+  summary { cursor:pointer; }
+  pre { white-space:pre-wrap; overflow-wrap:anywhere; background:#f8fafc; border:1px solid var(--line); border-radius:8px; padding:8px; margin:6px 0 0; font-size:12px; max-width:420px; max-height:260px; overflow-y:auto; }
+  .paid { color:#b54708; font-weight:600; }
+  #more { text-align:center; padding:16px; min-height:56px; }
+  .err { color:#d71920; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Log AI</h1>
+  <a href="/">← Về trang chấm bài</a>
+  <a href="/thong-ke.html">Thống kê</a>
+</header>
+<main>
+  <div class="filters">
+    <label>Trạng thái: <select id="status">
+      <option value="">Tất cả</option><option value="running">Đang chờ trả lời</option><option value="ok">Thành công</option><option value="fail">Mọi lỗi</option>
+      <optgroup label="Từng loại lỗi" id="stOpts"></optgroup></select></label>
+    <label>Model: <select id="model"><option value="">Tất cả</option></select></label>
+    <input type="search" id="q" placeholder="Tìm tên học sinh hoặc tên file">
+    <span id="info" class="muted"></span>
+  </div>
+  <div class="panel"><table>
+    <thead><tr><th>Giờ gửi</th><th>Trạng thái</th><th>Model</th><th>Bài</th><th class="n">Thời gian</th><th class="n">Token</th><th class="n">Chi phí</th></tr></thead>
+    <tbody id="running"></tbody>
+    <tbody id="rows"></tbody>
+  </table></div>
+  <div id="more" class="muted"></div>
+</main>
+<script>
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const num = v => Number(v).toLocaleString('vi-VN');
+const KIND = { speaking: 'Phát âm', lesson: 'Buổi học online', grammar: 'Ngữ pháp', answer: 'Đọc đáp án' };
+const STATUS = {   // [chữ hiện, màu]
+  running: ['Đang chờ trả lời', 'run'], ok: ['Thành công', 'ok'],
+  timeout: ['Quá giờ', 'slow'], minute: ['Hết lượt theo phút', 'slow'], server: ['Server AI bận', 'slow'],
+  day: ['Hết lượt ngày', 'bad'], quota: ['Hết gói miễn phí', 'bad'], unavailable: ['Model không dùng được', 'bad'],
+  bad_output: ['Trả lời không dùng được', 'bad'], error: ['Lỗi khác', 'bad'], interrupted: ['Bị ngắt (app tắt)', 'off'],
+};
+$('#stOpts').innerHTML = Object.entries(STATUS).slice(2).map(([k, [t]]) => `<option value="${k}">${t}</option>`).join('');
+
+const fmtTime = iso => new Date(iso).toLocaleString('vi-VN', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' });
+function fmtMs(ms) {
+  if (ms == null) return '—';
+  const s = ms / 1000;
+  if (s < 10) return s.toLocaleString('vi-VN', { maximumFractionDigits: 1 }) + ' giây';
+  return s < 60 ? Math.round(s) + ' giây' : `${Math.floor(s / 60)} phút ${String(Math.floor(s % 60)).padStart(2, '0')} giây`;
+}
+function cost(r) {
+  if (r.input_tokens == null) return '—';
+  const v = r.vnd == null ? 'chưa có giá' : r.vnd > 0 && r.vnd < 1 ? '<1 đ' : num(Math.round(r.vnd)) + ' đ';
+  return r.paid ? `<b>${esc(v)}</b>` : `<span title="Nếu trả phí: ${esc(v)}">0 đ</span>`;
+}
+function rowHtml(r) {
+  const [label, color] = STATUS[r.status] || [r.status, 'bad'], st = `<span class="st ${color}">${esc(label)}</span>`;
+  const tokens = r.input_tokens == null ? '—'
+    : `<span title="Vào ${num(r.input_tokens)} · ra ${num(r.output_tokens)} · suy nghĩ ${num(r.thinking_tokens)}">${num(r.input_tokens + r.output_tokens + r.thinking_tokens)}</span>`;
+  return `<tr data-id="${r.id}"><td class="t">${fmtTime(r.started_at)}</td>
+    <td>${r.error ? `<details><summary title="Bấm để xem nội dung lỗi">${st}</summary><pre>${esc(r.error)}</pre></details>` : st}</td>
+    <td class="m">${esc(r.model)}<br><span class="${r.paid ? 'paid' : 'muted'}">${r.paid ? 'trả phí' : 'miễn phí'}</span></td>
+    <td>${[KIND[r.kind], r.student || (r.kind ? 'Không tên' : ''), r.class_name].filter(Boolean).map(esc).join(' · ') || '—'}${r.source === 'inbox' ? ' <span class="muted">(thư mục)</span>' : ''}<div class="file">${esc(r.filename)}</div></td>
+    <td class="n ms">${fmtMs(r.ms)}</td><td class="n">${tokens}</td><td class="n">${cost(r)}</td></tr>`;
+}
+
+let next = null;       // before của trang kế tiếp; null = hết
+let gen = 0;           // tăng khi đổi bộ lọc: bỏ kết quả của lệnh cũ
+let loading = false, polling = false, failed = false, started = false;
+let runs = [];         // request đang chờ: { r, at }
+
+async function get(before = 0) {
+  const p = new URLSearchParams({ status: $('#status').value, model: $('#model').value, q: $('#q').value.trim(), before });
+  const res = await fetch('/api/logs?' + p), d = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(typeof d.detail === 'string' ? d.detail : 'Lỗi ' + res.status);
+  return d;
+}
+function showMore() {
+  const el = $('#more');
+  if (failed) {
+    el.innerHTML = '<span class="err">Không tải được log.</span> <button>Thử lại</button>';
+    el.querySelector('button').onclick = () => { failed = false; started ? loadMore() : reset(); };
+  } else if (loading) el.textContent = 'Đang tải…';
+  else if (next) el.textContent = 'Cuộn xuống để tải thêm';
+  else el.textContent = $('#rows').children.length ? 'Đã hết log.' : runs.length || $('#status').value === 'running' ? (runs.length ? '' : 'Không có request nào đang chờ.') : 'Chưa có log nào.';
+}
+function showHead(d) {
+  runs = d.running.map(r => ({ r, at: Date.now() }));
+  $('#running').innerHTML = d.running.map(rowHtml).join('');
+  $('#info').textContent = `${d.running.length ? `Đang chờ: ${d.running.length} · ` : ''}Giữ ${d.days} ngày, chỉ trên máy này`;
+  const sel = $('#model');
+  if (sel.options.length - 1 !== d.models.length) {
+    const v = sel.value;
+    sel.innerHTML = '<option value="">Tất cả</option>' + d.models.map(m => `<option>${esc(m)}</option>`).join('');
+    sel.value = d.models.includes(v) ? v : '';
+  }
+}
+async function reset() {
+  const g = ++gen;
+  loading = true; failed = started = false; next = null; runs = [];
+  $('#rows').innerHTML = $('#running').innerHTML = '';
+  showMore();
+  try {
+    const d = await get();
+    if (g !== gen) return;
+    showHead(d);
+    $('#rows').innerHTML = d.rows.map(rowHtml).join('');
+    next = d.next; started = true;
+  } catch { if (g === gen) failed = true; }
+  if (g !== gen) return;
+  loading = false; showMore(); watchEnd();
+}
+async function loadMore() {
+  if (loading || failed || !next) return;
+  const g = gen;
+  loading = true; showMore();
+  try {
+    const d = await get(next);
+    if (g !== gen) return;
+    // dòng đã hiện (request chạy lâu, vừa xong nên được chèn trước) thì bỏ qua
+    $('#rows').insertAdjacentHTML('beforeend', d.rows.filter(r => !$(`#rows tr[data-id="${r.id}"]`)).map(rowHtml).join(''));
+    next = d.next;
+  } catch { if (g === gen) failed = true; }
+  if (g !== gen) return;
+  loading = false; showMore(); watchEnd();
+}
+// Quan sát lại sau mỗi lần tải: trang cao hơn 50 dòng thì cuối trang vẫn trong tầm nhìn mà observer không báo lần nữa
+const end = new IntersectionObserver(es => { if (es.some(e => e.isIntersecting)) loadMore(); }, { rootMargin: '500px' });
+function watchEnd() { end.disconnect(); end.observe($('#more')); }
+
+// Mỗi 2 giây: cập nhật request đang chờ, chèn request vừa xong đúng thứ tự, giữ nguyên các dòng đã tải và lỗi đang mở
+async function poll() {
+  if (polling || loading || !started || document.hidden) return;
+  polling = true;
+  const g = gen;
+  try {
+    const d = await get();
+    if (g !== gen) return;
+    showHead(d);
+    const box = $('#rows'), first = box.firstElementChild;
+    if (first && d.next && d.rows.at(-1).id > +first.dataset.id) { reset(); return; }   // hơn 50 log mới từ lần trước: tải lại từ đầu để không bị hở
+    for (const r of d.rows) {
+      if ($(`#rows tr[data-id="${r.id}"]`) || (next && r.id < next)) continue;
+      const t = document.createElement('tbody');
+      t.innerHTML = rowHtml(r);
+      box.insertBefore(t.firstElementChild, [...box.children].find(x => +x.dataset.id < r.id) || null);
+    }
+    if (!loading) showMore();
+  } catch {}   // mất mạng: lần sau thử lại
+  finally { polling = false; }
+}
+setInterval(poll, 2000);
+document.addEventListener('visibilitychange', poll);
+setInterval(() => runs.forEach(({ r, at }) => {
+  const el = $(`#running tr[data-id="${r.id}"] .ms`);
+  if (el) el.textContent = fmtMs(Math.floor((r.ms + Date.now() - at) / 1000) * 1000);
+}), 500);
+
+let timer;
+$('#q').oninput = () => { clearTimeout(timer); timer = setTimeout(reset, 300); };
+$('#status').onchange = $('#model').onchange = reset;
+reset();
+</script>
+</body>
+</html>

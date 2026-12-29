@@ -16,7 +16,7 @@ from zoneinfo import ZoneInfo
 
 from pydantic import BaseModel
 
-from . import db, progress
+from . import ai_log, db, progress
 
 log = logging.getLogger("gemini")
 
@@ -167,9 +167,12 @@ def _usage(res, model: str) -> dict:
 
 def mock_usage(input_by_modality: dict, provider: str = "gemini") -> dict:
     inp = sum(input_by_modality.values())
-    return {"input": inp, "output": 250, "thinking": 400, "total": inp + 650,
+    usage = {"input": inp, "output": 250, "thinking": 400, "total": inp + 650,
             "input_by_modality": input_by_modality, "model": "mock" if provider == "gemini" else "mock-qwen",
             "provider": provider}
+    with ai_log.call(provider, usage["model"]) as rec:   # để trang Log AI có dữ liệu khi chạy giả lập
+        rec.usage = usage
+    return usage
 
 
 # ---------- trạng thái model ----------
@@ -292,6 +295,21 @@ def _is_timeout(e: Exception) -> bool:
     return any(c.__name__ == "TimeoutException" for c in type(e).__mro__)
 
 
+def _log_status(e: Exception) -> tuple[str, str]:
+    """(trạng thái, nội dung lỗi) cho trang Log AI. Cùng cách phân loại với _try_models."""
+    from google.genai import errors
+
+    if _is_timeout(e):
+        return "timeout", "Không trả lời kịp thời gian chờ"
+    if not isinstance(e, errors.APIError):
+        return "error", str(e) or type(e).__name__
+    text = json.dumps(e.details, ensure_ascii=False) if e.details else str(e)
+    code = e.code or 0
+    status = classify_429(text) if code == 429 else "timeout" if code == 504 else "server" if code >= 500 \
+        else "unavailable" if _is_model_problem(code, text) else "error"
+    return status, f"{code}: {e.message or ''}\n\n{text}"
+
+
 def generate_json(parts: list, schema: type[BaseModel], system: str, timeout: int | None = None) -> tuple[BaseModel, dict]:
     """parts: danh sách types.Part / str. Trả về (instance của schema, usage token có tên model đã chấm).
     timeout: số giây chờ mỗi lần gọi (mặc định TIMEOUT)."""
@@ -350,7 +368,9 @@ def _try_models(models: list[str], parts: list, config, schema: type[BaseModel],
         for attempt in range(2):  # lỗi 5xx: thử lại cùng model 1 lần (hết giờ chờ thì không)
             try:
                 progress.step("ai", model, paid)
-                res = _call_model(model, parts, config, paid=True) if paid else _call_model(model, parts, config)
+                with ai_log.call("gemini", model, paid, _log_status) as rec:
+                    res = _call_model(model, parts, config, paid=True) if paid else _call_model(model, parts, config)
+                    rec.usage = _usage(res, model)
             except errors.APIError as e:
                 db.model_usage_add(day, key, ok=False)
                 text = json.dumps(e.details, ensure_ascii=False) if e.details else str(e)
@@ -389,13 +409,18 @@ def _try_models(models: list[str], parts: list, config, schema: type[BaseModel],
                 _mark_timeout(key, "Không trả lời kịp thời gian chờ")
                 break
             db.model_usage_add(day, key, ok=True)
-            usage = _usage(res, model)
+            usage = rec.usage
             if paid:
                 usage["paid"] = True
             log.info("Token: %s", usage)
             if isinstance(res.parsed, schema):
                 return res.parsed, usage
             if not res.text:
+                rec.finish("bad_output", "Gemini không trả về nội dung (có thể bị bộ lọc an toàn chặn).")
                 raise GeminiError("Gemini không trả về nội dung (có thể bị bộ lọc an toàn chặn).")
-            return schema.model_validate_json(res.text), usage
+            try:
+                return schema.model_validate_json(res.text), usage
+            except ValueError:
+                rec.finish("bad_output", "Kết quả trả về không đúng định dạng JSON đã yêu cầu.")
+                raise
     return None

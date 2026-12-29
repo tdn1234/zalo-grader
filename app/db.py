@@ -15,6 +15,7 @@ from . import classes_store
 DATA_DIR = Path(os.getenv("DATA_DIR", "data"))
 DB_PATH = DATA_DIR / "grader.db"
 RETENTION_DAYS = int(os.getenv("RETENTION_DAYS", "3"))
+AI_LOG_DAYS = int(os.getenv("AI_LOG_DAYS") or 30)       # log từng lần gọi AI (trang Log AI)
 STATS_DAYS = int(os.getenv("STATS_DAYS", "365"))  # số liệu thống kê (có tên lớp + nickname, không có bài làm) giữ lâu hơn
 # Giá tham khảo (USD/1 triệu token) tìm được 12/2026, CẦN KIỂM TRA lại trên trang giá chính thức
 DEFAULT_PRICES = [
@@ -102,6 +103,26 @@ CREATE TABLE IF NOT EXISTS grading_stats (   -- số liệu so sánh model, gi�
 );
 CREATE INDEX IF NOT EXISTS idx_stats_created ON grading_stats(created_at);
 CREATE INDEX IF NOT EXISTS idx_stats_result ON grading_stats(result_id);
+CREATE TABLE IF NOT EXISTS ai_calls (   -- mỗi lần gọi AI một dòng, giữ AI_LOG_DAYS ngày, không đồng bộ Drive (ai_log.py)
+    id INTEGER PRIMARY KEY AUTOINCREMENT,         -- không dùng lại id: trang log tải tiếp theo id
+    started_at TEXT NOT NULL,
+    provider TEXT NOT NULL,
+    model TEXT NOT NULL,
+    paid INTEGER NOT NULL DEFAULT 0,
+    source TEXT NOT NULL DEFAULT '',              -- inbox = thư mục theo dõi, '' = kéo thả
+    kind TEXT NOT NULL DEFAULT '',                -- speaking | lesson | grammar | answer
+    class_name TEXT NOT NULL DEFAULT '',
+    student TEXT NOT NULL DEFAULT '',
+    filename TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL,   -- running | ok | timeout | minute | day | quota | server | unavailable | bad_output | error | interrupted
+    error TEXT NOT NULL DEFAULT '',
+    ms INTEGER,
+    input_tokens INTEGER,                         -- NULL = AI không trả lời nên không biết
+    output_tokens INTEGER,
+    thinking_tokens INTEGER,
+    audio_tokens INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_ai_calls_started ON ai_calls(started_at);
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS prices (           -- USD / 1 triệu token, giáo viên sửa được trên trang thống kê
     model TEXT PRIMARY KEY,
@@ -561,6 +582,7 @@ def purge_expired() -> int:
         for table in ("model_usage", "remote_usage"):
             con.execute(f"DELETE FROM {table} WHERE day < ?", (stats_cut.strftime("%Y-%m-%d"),))
         con.execute("DELETE FROM grading_stats WHERE created_at < ?", (_iso(stats_cut),))
+        con.execute("DELETE FROM ai_calls WHERE started_at < ?", (_iso(_now() - timedelta(days=AI_LOG_DAYS)),))
         # chỉ xoá bản ghi bài đã chấm; bài bỏ qua / file cũ / lỗi (file còn nguyên chỗ) giữ lại để không hiện lại là bài mới
         con.execute("DELETE FROM inbox WHERE created_at < ? AND status IN ('graded', 'done')", (_cutoff(),))
         n = con.execute("DELETE FROM results WHERE created_at < ?", (_cutoff(),)).rowcount
@@ -678,6 +700,57 @@ def model_usage_add(day: str, model: str, ok: bool) -> None:
         con.execute(f"INSERT INTO model_usage(day, model, {col}) VALUES (?, ?, 1) "
                     f"ON CONFLICT(day, model) DO UPDATE SET {col} = {col} + 1", (day, model))
     _changed()
+
+
+# ---------- log từng lần gọi AI ----------
+def ai_call_start(*, provider: str, model: str, paid: bool, source: str = "", kind: str = "", class_name: str = "",
+                  student: str = "", filename: str = "") -> int:
+    with _conn() as con:
+        return con.execute("INSERT INTO ai_calls(started_at, provider, model, paid, source, kind, class_name, student, filename, status) "
+                           "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'running')",
+                           (_iso(_now()), provider, model, int(paid), source, kind, class_name, student or "", filename)).lastrowid
+
+
+def ai_call_finish(call_id: int, status: str, error: str, ms: int, usage: dict) -> None:
+    tokens = (usage.get("input"), usage.get("output"), usage.get("thinking"),
+              (usage.get("input_by_modality") or {}).get("AUDIO", 0)) if usage else (None,) * 4
+    with _conn() as con:
+        con.execute("UPDATE ai_calls SET status = ?, error = ?, ms = ?, input_tokens = ?, output_tokens = ?, thinking_tokens = ?, "
+                    "audio_tokens = ? WHERE id = ?", (status, error, ms, *tokens, call_id))
+
+
+def ai_calls_interrupted() -> None:
+    """Lúc mở app: request còn "đang chờ" là do app bị tắt giữa chừng."""
+    with _conn() as con:
+        con.execute("UPDATE ai_calls SET status = 'interrupted' WHERE status = 'running'")
+
+
+def ai_calls(status: str = "", model: str = "", q: str = "", before: int = 0, limit: int = 50) -> list[dict]:
+    """Mới nhất trước. status: một trạng thái, "fail" = mọi lần không thành công, "" = mọi lần đã xong. before: chỉ lấy id nhỏ hơn."""
+    where, args = ["status != 'running'"] if status != "running" else [], []
+    if status == "fail":
+        where.append("status != 'ok'")
+    elif status:
+        where.append("status = ?")
+        args.append(status)
+    if model:
+        where.append("model = ?")
+        args.append(model)
+    if words := fold(q):
+        where.append("instr(fold(student || ' ' || filename), ?) > 0")
+        args.append(words)
+    if before:
+        where.append("id < ?")
+        args.append(before)
+    with _conn() as con:
+        con.create_function("fold", 1, fold, deterministic=True)
+        rows = con.execute(f"SELECT * FROM ai_calls WHERE {' AND '.join(where)} ORDER BY id DESC LIMIT ?", (*args, limit)).fetchall()
+    return [dict(r) for r in rows]
+
+
+def ai_call_models() -> list[str]:
+    with _conn() as con:
+        return [r[0] for r in con.execute("SELECT DISTINCT model FROM ai_calls ORDER BY model")]
 
 
 def model_usage_get(day: str) -> dict[str, dict]:

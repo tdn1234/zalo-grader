@@ -14,7 +14,7 @@ from pathlib import Path
 
 from fastapi.concurrency import run_in_threadpool
 
-from . import classes_store, db, gemini, service
+from . import ai_log, classes_store, db, gemini, service
 
 log = logging.getLogger("watcher")
 
@@ -139,6 +139,7 @@ async def process(item_id: int) -> None:
         path = INBOX_DIR / item["path"]
         data = path if item["kind"] == "lesson" else await run_in_threadpool(path.read_bytes)
         cls = db.get_class_by_name(item["class_name"]) if item["class_name"] else None
+        ai_log.context(source="inbox")
         row, _cached = await service.grade(item["kind"], data, path.name, cls, item["student"] or None)
         new_path = await run_in_threadpool(_move_to_done, item["path"])
         db.inbox_update(item_id, status="graded", result_id=row["id"], path=new_path)

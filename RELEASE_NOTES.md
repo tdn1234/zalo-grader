@@ -3,6 +3,13 @@
 Cách đánh số: `MAJOR.MINOR.PATCH`. Thêm tính năng thì tăng số giữa (1.1.0), chỉ sửa lỗi thì tăng số cuối (1.0.1).
 Mỗi lần lên bản: sửa file `VERSION` và thêm mục mới **lên đầu** file này. App hiện số version ở đầu trang, bấm vào để xem file này.
 
+## 1.22.0 (29/12/2026)
+
+- **Trang "Log AI"** (cạnh nút Thống kê): xem trạng thái từng request gửi cho AI: đang chờ, thành công, quá giờ, hết lượt, server bận, lỗi… kèm giờ gửi, model, học sinh, lớp, file, thời gian, token và chi phí.
+- Mỗi lần gọi là một dòng: một bài phải đổi model hai lần thì có ba dòng. Bấm vào trạng thái lỗi để xem nội dung lỗi.
+- Request đang chờ nằm trên cùng và tự cập nhật. Cuộn xuống thì tự tải thêm. Lọc theo trạng thái, model, tìm theo tên học sinh hoặc tên file.
+- Tính cả thư mục theo dõi và lúc AI đọc đáp án. Log bắt đầu có từ bản này, giữ **30 ngày** (`AI_LOG_DAYS`), chỉ trên máy này, không lưu bài làm; "Xoá cache" không xoá log.
+
 ## 1.21.0 (29/12/2026)
 
 - **Biết bài đang chờ gì, bao lâu**: card đang chấm ghi rõ từng bước (chờ đến lượt, đang chuẩn bị file, đã gửi và đang chờ model nào trả lời) kèm đồng hồ, ví dụ "đang chờ gemini-3.7-flash (miễn phí) trả lời… 12 giây (tổng 1 phút 42 giây)".

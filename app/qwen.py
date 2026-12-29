@@ -19,7 +19,7 @@ import time
 
 from pydantic import BaseModel, ValidationError
 
-from . import db, progress, prompts
+from . import ai_log, db, progress, prompts
 from .gemini import MOCK, GeminiError, quota_day
 
 log = logging.getLogger("qwen")
@@ -170,6 +170,21 @@ def _transport_errors() -> tuple:
 
 
 # ---------- gọi API ----------
+def _log_status(e: Exception) -> tuple[str, str]:
+    """(trạng thái, nội dung lỗi) cho trang Log AI. Cùng cách phân loại với generate_json."""
+    import openai
+
+    if isinstance(e, openai.APITimeoutError):
+        return "timeout", str(e)
+    if not isinstance(e, openai.APIStatusError):
+        return ("server" if isinstance(e, (openai.APIError, *_transport_errors())) else "error"), str(e) or type(e).__name__
+    code, txt = e.status_code, _err_text(e)
+    status = "quota" if re.search(r"FreeTierOnly|free tier.*(exhaust|used up)", txt, re.I) \
+        else "minute" if code == 429 or "Throttling" in txt else "server" if code >= 500 \
+        else "unavailable" if code == 404 or re.search(r"ModelNotFound|model_not_found", txt, re.I) else "error"
+    return status, f"{code}: {txt}"
+
+
 def generate_json(kind: str, parts: list, schema: type[BaseModel], system: str) -> tuple[BaseModel, dict]:
     """parts: nội dung user (audio/ảnh/text). Trả về (instance của schema, usage có tên model đã chấm)."""
     import openai
@@ -192,7 +207,9 @@ def generate_json(kind: str, parts: list, schema: type[BaseModel], system: str) 
             attempt += 1
             try:
                 progress.step("ai", model, paid=True)
-                text, u = _stream(model, messages)
+                with ai_log.call(PROVIDER, model, True, _log_status) as rec:
+                    text, u = _stream(model, messages)
+                    rec.usage = _usage(u, model)
             except openai.APIStatusError as e:
                 db.model_usage_add(day, model, ok=False)
                 code, txt = e.status_code, _err_text(e)
@@ -246,6 +263,7 @@ def generate_json(kind: str, parts: list, schema: type[BaseModel], system: str) 
                 result = parse_json(text, schema)
             except (ValueError, ValidationError) as e:
                 db.model_usage_add(day, model, ok=False)
+                rec.finish("bad_output", "Kết quả trả về không đúng định dạng JSON đã yêu cầu.")
                 last_error = f"{model}: trả về JSON không hợp lệ"
                 if attempt == 0:
                     log.warning("%s trả JSON không hợp lệ, nhắc lại: %s", model, str(e)[:200])

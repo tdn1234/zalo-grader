@@ -825,6 +825,81 @@ def test_progress():
         g._state.clear()
 
 
+def test_ai_log():
+    """Mỗi lần gọi AI một dòng: lỗi rồi đổi model thì có đủ các dòng, đúng trạng thái, đúng bài; phân trang, lọc, dọn, app tắt giữa chừng."""
+    from app import ai_log, db, gemini as g, grammar
+
+    logs = lambda **p: client.get("/api/logs", params=p).json()  # noqa: E731
+    with db._conn() as con:
+        con.execute("DELETE FROM ai_calls")
+    real = g.MOCK, g._call_model, g.allow_paid, g.MODELS, g.time.sleep, os.environ.get("GEMINI_API_KEY")
+    seen_running = []
+    try:
+        os.environ["GEMINI_API_KEY"] = "khoa-bi-mat"
+        behaviour = {"m-a": ["day"], "m-b": [503, 503], "m-c": [404], "m-d": [504], "m-e": [None]}
+        _rotation_env(behaviour)
+        fake = g._call_model
+
+        def call(model, parts, config, paid=False):
+            seen_running.append([(r["model"], r["status"]) for r in logs()["running"]])
+            res = fake(model, parts, config, paid)
+            res.parsed = grammar.GrammarResult(task_summary="", corrections=[], message="")
+            return res
+
+        g.MOCK, g._call_model, g.allow_paid, g.MODELS = False, call, False, list(behaviour)
+        r = client.post("/api/grammar", files={"file": ("Bài Tôm.png", _img((91, 12, 33)), "image/png")}, data={"student": "Tôm"})
+        assert r.status_code == 200, r.text
+        client.delete(f"/api/results/{r.json()['id']}")
+        d = logs()
+        assert [(x["model"], x["status"]) for x in d["rows"]] == [
+            ("m-e", "ok"), ("m-d", "timeout"), ("m-c", "unavailable"), ("m-b", "server"), ("m-b", "server"), ("m-a", "day")]
+        assert d["running"] == [] and d["next"] is None and d["models"] == list(behaviour)
+        assert seen_running[0] == [("m-a", "running")] and seen_running[-1] == [("m-e", "running")]
+        assert all((x["kind"], x["student"], x["filename"], x["source"]) == ("grammar", "Tôm", "Bài Tôm.png", "") for x in d["rows"])
+        assert "PerDay" in d["rows"][-1]["error"] and d["rows"][-1]["input_tokens"] is None and d["rows"][0]["error"] == ""
+        assert all(isinstance(x["ms"], int) for x in d["rows"])
+
+        # lọc
+        assert [x["model"] for x in logs(status="ok")["rows"]] == ["m-e"] and len(logs(status="fail")["rows"]) == 5
+        assert len(logs(model="m-b")["rows"]) == 2 and len(logs(q="tom")["rows"]) == 6 and logs(q="khong co")["rows"] == []
+
+        # tải tiếp: không trùng, không sót dù có log mới chen vào
+        p1 = logs(limit=4)
+        with ai_log.call("gemini", "m-moi"):
+            pass
+        p2 = logs(limit=4, before=p1["next"])
+        assert [x["id"] for x in p1["rows"] + p2["rows"]] == [x["id"] for x in d["rows"]] and p2["next"] is None
+
+        # không để lộ API key; app tắt giữa chừng; ghi log hỏng không làm hỏng việc chấm
+        try:
+            with ai_log.call("gemini", "m-x"):
+                raise ValueError("key khoa-bi-mat sai")
+        except ValueError:
+            pass
+        assert logs()["rows"][0]["error"] == "key *** sai"
+        ai_log.Call("gemini", "m-y", False)
+        assert [x["model"] for x in logs(status="running")["running"]] == ["m-y"]
+        db.ai_calls_interrupted()
+        assert logs()["running"] == [] and logs()["rows"][0]["status"] == "interrupted"
+        start, db.ai_call_start = db.ai_call_start, None
+        try:
+            with ai_log.call("gemini", "m-z") as c:
+                pass
+            assert c._id is None
+        finally:
+            db.ai_call_start = start
+
+        with db._conn() as con:
+            con.execute("UPDATE ai_calls SET started_at = '2020-01-01T00:00:00Z' WHERE model = 'm-b'")
+        db.purge_expired()
+        assert logs(model="m-b")["rows"] == [] and logs(model="m-a")["rows"]
+    finally:
+        g.MOCK, g._call_model, g.allow_paid, g.MODELS, g.time.sleep = real[:5]
+        os.environ.pop("GEMINI_API_KEY") if real[5] is None else os.environ.update(GEMINI_API_KEY=real[5])
+        g._state.clear()
+    assert client.get("/log-ai.html").status_code == 200
+
+
 def test_day_quota_survives_restart():
     import json as _j
     import time as _t
