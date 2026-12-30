@@ -5,6 +5,8 @@ __pycache__/
 .pytest_cache/
 data/
 bai-nop/
+# bài mẫu của học sinh dùng để so sánh model
+test-models/
 # khoá đăng nhập Google Drive
 rclone/
 # file tạm khi app ghi lop-hoc/classes.json

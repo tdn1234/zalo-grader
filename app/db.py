@@ -20,6 +20,8 @@ STATS_DAYS = int(os.getenv("STATS_DAYS", "365"))  # số liệu thống kê (có
 # Giá tham khảo (USD/1 triệu token) tìm được 12/2026, CẦN KIỂM TRA lại trên trang giá chính thức
 DEFAULT_PRICES = [
     # model, provider, input, output, audio, ghi chú
+    ("gemini-helium", "gemini", 1.50, 7.50, 1.50, "Theo trang giá Google 30/12/2026"),
+    ("gemini-4-hydrogen", "gemini", 1.50, 7.50, 1.50, "Theo trang giá Google 30/12/2026"),
     ("gemini-3.8-flash", "gemini", 0.75, 3.75, 0.75, "Giá khuyến mãi đến 31/12/2026; sau đó khoảng 1,50 / 7,50"),
     ("gemini-3.7-flash", "gemini", 0.75, 3.75, 0.75, "Chưa xác minh, tạm lấy như 3.8-flash"),
     ("gemini-3.6-flash", "gemini", 0.75, 3.75, 0.75, "Chưa xác minh, tạm lấy như 3.8-flash"),

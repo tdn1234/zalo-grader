@@ -105,7 +105,8 @@ def grade(data: bytes, filename: str, answer: str = "", provider: str = "gemini"
     if answer.strip():
         parts.append(prompts.SPEAKING_ANSWER.format(answer=answer.strip()))
     parts.append("Hãy nghe và nhận xét bài nói này.")
-    return gemini.generate_json(parts, SpeakingResult, prompts.speaking_system(pick_max_errors()))
+    return gemini.generate_json(parts, SpeakingResult, prompts.speaking_system(pick_max_errors()),
+                                thinking="minimal")
 
 
 def _mock() -> SpeakingResult:

@@ -3,6 +3,12 @@
 Cách đánh số: `MAJOR.MINOR.PATCH`. Thêm tính năng thì tăng số giữa (1.1.0), chỉ sửa lỗi thì tăng số cuối (1.0.1).
 Mỗi lần lên bản: sửa file `VERSION` và thêm mục mới **lên đầu** file này. App hiện số version ở đầu trang, bấm vào để xem file này.
 
+## 1.23.0 (30/12/2026)
+
+- **Đổi model Gemini**: chấm bằng **Gemini Helium** trước, rồi đến Gemini Hydrogen và 3.8 Flash. Key trả phí dùng Helium.
+- **Chấm nhanh và rẻ hơn**: giảm mức "suy nghĩ" của AI khi chấm ảnh và video ngắn. Thử trên 6 ảnh, mỗi ảnh khoảng 7 giây (trước khoảng 40 giây) và bắt đúng nhiều lỗi hơn. Đọc đáp án và buổi học dài giữ như cũ.
+- Nếu `.env` có ghi `GEMINI_MODELS` hoặc `GEMINI_PAID_MODELS` thì app vẫn theo `.env`; muốn dùng model mới thì sửa hai dòng đó (xem `.env.example`).
+
 ## 1.22.1 (29/12/2026)
 
 - Ảnh ngữ pháp **không có lỗi** cũng có nút **🔍 Xem ảnh lớn**: mở ảnh trong tab mới để tự kiểm tra lại bài.

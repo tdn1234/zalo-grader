@@ -243,7 +243,7 @@ def _grade_image(image: bytes, answer: str, provider: str) -> tuple[GrammarResul
     if answer.strip():
         parts.append(prompts.GRAMMAR_ANSWER.format(answer=answer.strip()))
     parts.append("Hãy chấm bài làm trong ảnh này.")
-    result, usage = gemini.generate_json(parts, GrammarResult, prompts.GRAMMAR_SYSTEM)
+    result, usage = gemini.generate_json(parts, GrammarResult, prompts.GRAMMAR_SYSTEM, thinking="low")
     return _clean(result, Image.open(io.BytesIO(image)).size), usage
 
 

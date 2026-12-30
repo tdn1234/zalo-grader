@@ -70,7 +70,7 @@ def test_speaking_random_max_errors():
     try:
         gemini.MOCK = False
         speaking.extract_audio = lambda *a, **k: b"audio"
-        gemini.generate_json = lambda parts, schema, system: sent.append(system)
+        gemini.generate_json = lambda parts, schema, system, **kw: sent.append(system)
         qwen.generate_json = lambda kind, parts, schema, system: sent.append(system)
         for n in (2, 5):   # mỗi lần chấm chọn lại số, cả hai AI đều nhận đúng số đó
             speaking.pick_max_errors = lambda n=n: n
@@ -1023,12 +1023,42 @@ def test_paid_fallback():
         service._choice = "gemini"
 
 
+def test_thinking_level():
+    """Mức suy nghĩ theo từng model: "minimal" chỉ gửi cho model nhận được, model khác dùng "low"."""
+    from app import gemini
+
+    real_call, real_models, real_sleep = gemini._call_model, gemini.MODELS, gemini.time.sleep
+    sent = []
+    gemini.MODELS = ["gemini-helium", "gemini-4-hydrogen", "gemini-2.5-flash"]
+    try:
+        for level, expected in (("minimal", ["MINIMAL", "LOW", None]), ("low", ["LOW", "LOW", None]), (None, [None] * 3)):
+            g, Out, _calls = _rotation_env({})
+            fake = g._call_model
+
+            def call(model, parts, config, paid=False):
+                t = config.thinking_config
+                sent.append(t.thinking_level.value if t else None)
+                fake(model, parts, config, paid)
+                if model != g.MODELS[-1]:
+                    from google.genai import errors
+                    raise errors.ClientError(404, {"error": {"code": 404, "status": "NOT_FOUND", "message": "model not found"}})
+                return _FakeRes(Out(ok=True))
+
+            g._call_model = call
+            sent.clear()
+            g.generate_json(["x"], Out, "sys", thinking=level)
+            assert sent == expected, (level, sent)
+    finally:
+        gemini._call_model, gemini.MODELS, gemini.time.sleep = real_call, real_models, real_sleep
+        gemini._state.clear()
+
+
 def test_models_env_and_api():
     from app import gemini
 
     os.environ.pop("GEMINI_MODELS", None)
     os.environ["GEMINI_MODEL"] = "gemini-flash-latest"            # .env cũ: không được chặn xoay vòng
-    assert gemini._models_from_env()[0] == "gemini-3.8-flash" and len(gemini._models_from_env()) == 4
+    assert gemini._models_from_env()[0] == "gemini-helium" and len(gemini._models_from_env()) == 3
     assert not any("lite" in m for m in gemini._models_from_env())   # bản lite đã bỏ khỏi mặc định
     os.environ["GEMINI_MODEL"] = "gemini-3.6-flash"               # đặt riêng: lên đầu, không trùng
     ms = gemini._models_from_env()

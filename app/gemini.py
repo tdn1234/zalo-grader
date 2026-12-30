@@ -20,7 +20,7 @@ from . import ai_log, db, progress
 
 log = logging.getLogger("gemini")
 
-DEFAULT_MODELS = "gemini-3.8-flash,gemini-3.7-flash,gemini-3.6-flash,gemini-3.5-flash"
+DEFAULT_MODELS = "gemini-helium,gemini-4-hydrogen,gemini-3.8-flash"
 # không dùng bản lite (chấm ảnh kém); 2.5-flash: Google báo 404 "no longer available to new users" (13/12/2026)
 LEGACY_DEFAULT = "gemini-flash-latest"  # alias trỏ vào một model đã có trong danh sách -> dùng chung hạn mức
 
@@ -40,11 +40,13 @@ MOCK = os.getenv("MOCK_GEMINI", "0") == "1"
 # Key trả phí dự phòng (project riêng đã bật billing): chỉ dùng khi tất cả model miễn phí hết lượt / không dùng được,
 # và chỉ khi giáo viên không chọn "Gemini (chỉ miễn phí)" (service đặt allow_paid).
 PAID_KEY = os.getenv("GEMINI_API_KEY_PAID", "").strip()
-PAID_MODELS = [m.strip() for m in os.getenv("GEMINI_PAID_MODELS", "gemini-3.8-flash").split(",") if m.strip()]
+PAID_MODELS = [m.strip() for m in os.getenv("GEMINI_PAID_MODELS", "gemini-helium").split(",") if m.strip()]
 PAID_DAILY_LIMIT = int(os.getenv("GEMINI_PAID_DAILY_LIMIT", "150"))  # số bài trả phí tối đa mỗi ngày (giờ Thái Bình Dương)
 PAID_TAG = "@paid"  # hậu tố tên model trong model_usage / _state cho lượt gọi bằng key trả phí
 allow_paid = False
 paid_first = False  # lựa chọn "Gemini (chỉ trả phí, nhanh)": gọi key trả phí trước, không được mới dùng key miễn phí
+# Chỉ các model này nhận mức suy nghĩ "minimal"; model khác trả 400 nên dùng "low" (đã thử 30/12/2026)
+MINIMAL_THINKING_MODELS = {"gemini-helium"}
 QUOTA_TZ = ZoneInfo("America/Los_Angeles")  # Google đặt lại hạn mức ngày theo giờ Thái Bình Dương
 MINUTE_COOLDOWN = 60
 SERVER_COOLDOWN = 30
@@ -310,9 +312,21 @@ def _log_status(e: Exception) -> tuple[str, str]:
     return status, f"{code}: {e.message or ''}\n\n{text}"
 
 
-def generate_json(parts: list, schema: type[BaseModel], system: str, timeout: int | None = None) -> tuple[BaseModel, dict]:
+def _thinking_config(model: str, config, level: str | None):
+    """config kèm mức suy nghĩ hợp với model. level None hoặc model 2.x (không có thinking_level): giữ mặc định."""
+    if not level or model.startswith("gemini-2"):
+        return config
+    from google.genai import types
+
+    if level == "minimal" and model not in MINIMAL_THINKING_MODELS:
+        level = "low"
+    return config.model_copy(update={"thinking_config": types.ThinkingConfig(thinking_level=level)})
+
+
+def generate_json(parts: list, schema: type[BaseModel], system: str, timeout: int | None = None,
+                  thinking: str | None = None) -> tuple[BaseModel, dict]:
     """parts: danh sách types.Part / str. Trả về (instance của schema, usage token có tên model đã chấm).
-    timeout: số giây chờ mỗi lần gọi (mặc định TIMEOUT)."""
+    timeout: số giây chờ mỗi lần gọi (mặc định TIMEOUT). thinking: "minimal" | "low" | None (mặc định của model)."""
     from google.genai import types
 
     config = types.GenerateContentConfig(
@@ -327,11 +341,11 @@ def generate_json(parts: list, schema: type[BaseModel], system: str, timeout: in
     note = ""
     for paid in ((True, False) if use_paid and paid_first else (False, True) if use_paid else (False,)):
         if not paid:
-            got = _try_models(MODELS, parts, config, schema, day, paid=False)
+            got = _try_models(MODELS, parts, config, schema, day, paid=False, thinking=thinking)
         elif n := _reserve_paid():
             log.info("Chấm bằng key trả phí (%d/%d bài hôm nay)", n, PAID_DAILY_LIMIT)
             try:
-                got = _try_models(PAID_MODELS, parts, config, schema, day, paid=True)
+                got = _try_models(PAID_MODELS, parts, config, schema, day, paid=True, thinking=thinking)
             except GeminiError as e:
                 if not paid_first or e.code is None:  # code None: bị bộ lọc chặn..., key miễn phí cũng sẽ vậy
                     raise
@@ -355,7 +369,8 @@ def _mark_timeout(key: str, error: str) -> None:
     log.warning("%s trả lời quá chậm, chuyển model tiếp theo", key)
 
 
-def _try_models(models: list[str], parts: list, config, schema: type[BaseModel], day: str, paid: bool):
+def _try_models(models: list[str], parts: list, config, schema: type[BaseModel], day: str, paid: bool,
+                thinking: str | None = None):
     """Thử lần lượt các model; trả (kết quả, usage) hoặc None nếu tất cả hết lượt / không dùng được."""
     from google.genai import errors
 
@@ -365,11 +380,12 @@ def _try_models(models: list[str], parts: list, config, schema: type[BaseModel],
         with _lock:
             if not _available(key, time.time()):
                 continue
+        cfg = _thinking_config(model, config, thinking)
         for attempt in range(2):  # lỗi 5xx: thử lại cùng model 1 lần (hết giờ chờ thì không)
             try:
                 progress.step("ai", model, paid)
                 with ai_log.call("gemini", model, paid, _log_status) as rec:
-                    res = _call_model(model, parts, config, paid=True) if paid else _call_model(model, parts, config)
+                    res = _call_model(model, parts, cfg, paid=True) if paid else _call_model(model, parts, cfg)
                     rec.usage = _usage(res, model)
             except errors.APIError as e:
                 db.model_usage_add(day, key, ok=False)
