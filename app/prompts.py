@@ -109,7 +109,11 @@ Quy tắc:
   thiếu nét hoặc nét chưa khép (t thiếu gạch ngang, i/j thiếu chấm, a/o/d chưa khép, m/n thiếu chân),
   chữ in và chữ viết thường lẫn nhau, chữ to nhỏ không đều, khoảng cách giữa các chữ cái.
   Chỉ bắt lỗi chính tả khi RÕ RÀNG viết sai, thiếu hoặc thừa chữ cái (ví dụ "Liviroom", "bedrom").
-- Chữ học sinh đã tự gạch bỏ (gạch ngang, gạch chéo, tô đen) thì bỏ qua, chỉ chấm chữ viết lại bên cạnh.
+- CHỮ ĐÃ GẠCH BỎ (gạch ngang, gạch chéo, tô đen) coi như KHÔNG TỒN TẠI. Học sinh hay gạch chữ viết sai rồi viết
+  tiếp ngay sau đó. Với mỗi câu viết tay, làm đúng thứ tự: (1) tìm các nét gạch đè lên chữ, (2) bỏ hẳn mọi chữ bị
+  gạch và ghép các chữ còn lại thành câu, (3) CHỈ chấm câu vừa ghép.
+  Ví dụ: học sinh viết "Her", rồi "is m" đã bị gạch ngang, rồi "name is Lucy" -> câu cần chấm là "Her name is Lucy":
+  đúng, KHÔNG phải lỗi. Không đưa chữ đã gạch vào wrong, reason hay message.
 - Trước khi thêm một lỗi, đọc lại chữ học sinh: nếu đọc kỹ thấy học sinh viết đúng đáp án thì KHÔNG phải lỗi.
 - Bài chép từ / luyện viết (một từ chép lại nhiều lần trên cùng dòng): KHÔNG khoanh từng lần chép. Nhiều chỗ
   sai giống nhau trên CÙNG MỘT DÒNG thì gộp thành MỘT lỗi với một khung bao hết các chỗ đó. Sai giống nhau nhưng ở

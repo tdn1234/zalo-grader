@@ -3,6 +3,10 @@
 Cách đánh số: `MAJOR.MINOR.PATCH`. Thêm tính năng thì tăng số giữa (1.1.0), chỉ sửa lỗi thì tăng số cuối (1.0.1).
 Mỗi lần lên bản: sửa file `VERSION` và thêm mục mới **lên đầu** file này. App hiện số version ở đầu trang, bấm vào để xem file này.
 
+## 1.23.1 (30/12/2026)
+
+- Chấm ảnh: AI không còn bắt lỗi ở **chữ học sinh đã gạch bỏ** rồi viết lại (ví dụ "Her ~~is m~~ name is Lucy" là câu đúng).
+
 ## 1.23.0 (30/12/2026)
 
 - **Đổi model Gemini**: chấm bằng **Gemini Helium** trước, rồi đến Gemini Hydrogen và 3.8 Flash. Key trả phí dùng Helium.
